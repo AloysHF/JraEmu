@@ -1,0 +1,115 @@
+//! Feature-phone keypad input model.
+
+/// A guest key, named after the physical feature-phone keypad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum JraKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Ok,
+    LeftSoft,
+    RightSoft,
+    Digits(u8),
+    Star,
+    Hash,
+}
+
+impl JraKey {
+    /// Parses a key name used by CLI `--press` and libretro mappings.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let key = match name.to_ascii_lowercase().as_str() {
+            "up" => Self::Up,
+            "down" => Self::Down,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "ok" | "enter" => Self::Ok,
+            "lsk" | "softleft" | "leftsoft" => Self::LeftSoft,
+            "rsk" | "softright" | "rightsoft" => Self::RightSoft,
+            "*" | "star" => Self::Star,
+            "#" | "hash" => Self::Hash,
+            d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => {
+                Self::Digits(d.as_bytes()[0] - b'0')
+            }
+            _ => return None,
+        };
+        Some(key)
+    }
+
+    /// Stable numeric identifier for save-state serialization.
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Up => 0,
+            Self::Down => 1,
+            Self::Left => 2,
+            Self::Right => 3,
+            Self::Ok => 4,
+            Self::LeftSoft => 5,
+            Self::RightSoft => 6,
+            Self::Star => 7,
+            Self::Hash => 8,
+            Self::Digits(d) => 9 + d.min(9),
+        }
+    }
+}
+
+/// Per-frame key state.
+#[derive(Debug, Default, Clone)]
+pub struct InputState {
+    down: [bool; 19],
+    pressed_this_frame: [bool; 19],
+}
+
+impl InputState {
+    fn index(key: JraKey) -> usize {
+        key.code() as usize
+    }
+
+    pub fn set(&mut self, key: JraKey, pressed: bool) {
+        let i = Self::index(key);
+        if pressed && !self.down[i] {
+            self.pressed_this_frame[i] = true;
+        }
+        self.down[i] = pressed;
+    }
+
+    pub fn is_down(&self, key: JraKey) -> bool {
+        self.down[Self::index(key)]
+    }
+
+    pub fn was_pressed(&self, key: JraKey) -> bool {
+        self.pressed_this_frame[Self::index(key)]
+    }
+
+    /// Clears edge-triggered state at the end of a frame.
+    pub fn end_frame(&mut self) {
+        self.pressed_this_frame.fill(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_key_names() {
+        assert_eq!(JraKey::from_name("UP"), Some(JraKey::Up));
+        assert_eq!(JraKey::from_name("lsk"), Some(JraKey::LeftSoft));
+        assert_eq!(JraKey::from_name("7"), Some(JraKey::Digits(7)));
+        assert_eq!(JraKey::from_name("#"), Some(JraKey::Hash));
+        assert_eq!(JraKey::from_name("nope"), None);
+    }
+
+    #[test]
+    fn tracks_press_edges() {
+        let mut input = InputState::default();
+        input.set(JraKey::Ok, true);
+        assert!(input.is_down(JraKey::Ok));
+        assert!(input.was_pressed(JraKey::Ok));
+        input.end_frame();
+        assert!(input.is_down(JraKey::Ok));
+        assert!(!input.was_pressed(JraKey::Ok));
+        input.set(JraKey::Ok, false);
+        assert!(!input.is_down(JraKey::Ok));
+    }
+}

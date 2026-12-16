@@ -1,0 +1,18 @@
+[package]
+name = "jraemu-core"
+description = "Platform-independent MTK apple/JRA emulator core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+log.workspace = true
+serde.workspace = true
+bincode.workspace = true
+lz4_flex.workspace = true
+crc32fast.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+cargo-husky = { version = "1", default-features = false, features = ["precommit-hook", "run-cargo-fmt", "run-cargo-clippy"] }
