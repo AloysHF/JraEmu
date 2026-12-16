@@ -1,0 +1,158 @@
+//! Standalone desktop frontend for the MTK apple/JRA emulator.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use jraemu_core::{JraMachine, JraPackage, Resolution};
+
+#[derive(Parser, Debug)]
+#[command(name = "jraemu", about = "MTK apple/JRA application emulator")]
+struct Args {
+    /// A `.jra` package or an installed `apple/<app>` directory
+    #[arg(value_name = "PATH")]
+    path: PathBuf,
+
+    /// Window scale factor (integer)
+    #[arg(long, default_value_t = 1)]
+    scale: usize,
+
+    /// Show the on-screen virtual keypad
+    #[arg(long)]
+    virtual_keypad: bool,
+
+    /// Force a screen resolution WxH (e.g. 240x320)
+    #[arg(long, value_name = "WxH")]
+    screen: Option<String>,
+
+    /// Print package information and exit
+    #[arg(long)]
+    info: bool,
+
+    /// Run without opening a window
+    #[arg(long)]
+    headless: bool,
+
+    /// Frames to run in headless mode
+    #[arg(long, default_value_t = 60)]
+    frames: u64,
+
+    /// Write a PNG screenshot in headless mode
+    #[arg(short = 'S', long)]
+    screenshot: Option<PathBuf>,
+}
+
+fn parse_resolution(s: &str) -> Option<Resolution> {
+    let mut it = s.split(['x', 'X', '×']);
+    let w = it.next()?.parse().ok()?;
+    let h = it.next()?.parse().ok()?;
+    Some(Resolution::new(w, h))
+}
+
+fn load_machine(args: &Args) -> Result<JraMachine> {
+    let resolution = args
+        .screen
+        .as_deref()
+        .and_then(parse_resolution)
+        .unwrap_or_default();
+    let mut machine = JraMachine::with_resolution(resolution);
+    if args.path.is_dir() {
+        machine
+            .load_directory(&args.path)
+            .with_context(|| format!("loading {}", args.path.display()))?;
+    } else {
+        let pkg = JraPackage::from_path(&args.path)?;
+        machine
+            .load_package(&pkg)
+            .with_context(|| format!("loading {}", args.path.display()))?;
+    }
+    Ok(machine)
+}
+
+fn main() -> Result<()> {
+    env_logger::init();
+    let args = Args::parse();
+    let mut machine = load_machine(&args)?;
+
+    println!("JraEmu — {} ({:?})", machine.name, machine.state());
+
+    if args.info {
+        if let Some(aif) = &machine.aif {
+            println!("{}", aif.summary());
+        }
+        println!(
+            "screen: {}x{}",
+            machine.screen.resolution.width, machine.screen.resolution.height
+        );
+        println!("program (app.eda): {} bytes", machine.program.len());
+        println!("block (game.bin): {} bytes", machine.block.len());
+        return Ok(());
+    }
+
+    // Guest program execution is not yet implemented. Present the boot frame
+    // and report the limitation instead of fabricating gameplay.
+    if let Err(e) = machine.boot(5_000_000) {
+        eprintln!("note: {e}");
+        machine.render_boot_frame();
+    }
+
+    if args.headless {
+        for _ in 0..args.frames {
+            let _ = machine.run_frame(5_000_000);
+        }
+        if let Some(path) = &args.screenshot {
+            let pixels = machine.frame_pixels();
+            let w = machine.screen.resolution.width as u32;
+            let h = machine.screen.resolution.height as u32;
+            let mut buf = Vec::with_capacity(pixels.len() * 3);
+            for p in &pixels {
+                buf.push((p >> 16) as u8);
+                buf.push((p >> 8) as u8);
+                buf.push(*p as u8);
+            }
+            image::save_buffer(path, &buf, w, h, image::ExtendedColorType::Rgb8)?;
+            println!("screenshot: {}", path.display());
+        }
+        return Ok(());
+    }
+
+    run_window(&args, &mut machine)
+}
+
+fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
+    use minifb::{Key, Window, WindowOptions};
+
+    let scale = args.scale.max(1);
+    let w = machine.screen.resolution.width * scale;
+    let h = machine.screen.resolution.height * scale;
+    let mut window = Window::new(
+        &format!("JraEmu — {}", machine.name),
+        w,
+        h,
+        WindowOptions::default(),
+    )
+    .context("failed to create window")?;
+    window.set_target_fps(30);
+
+    let mut buffer = vec![0u32; w * h];
+    while window.is_open() && !window.is_key_down(Key::Escape) {
+        // Upscale the presented framebuffer by integer factor.
+        let src = machine.frame_pixels();
+        let sw = machine.screen.resolution.width;
+        let sh = machine.screen.resolution.height;
+        for y in 0..sh {
+            for x in 0..sw {
+                let px = src[y * sw + x];
+                for sy in 0..scale {
+                    let base = (y * scale + sy) * w + x * scale;
+                    buffer[base..base + scale].fill(px);
+                }
+            }
+        }
+        window
+            .update_with_buffer(&buffer, w, h)
+            .context("failed to update window")?;
+        let _ = machine.run_frame(5_000_000);
+    }
+    Ok(())
+}

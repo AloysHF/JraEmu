@@ -1,0 +1,20 @@
+[package]
+name = "jraemu"
+description = "MTK apple/JRA application emulator - Desktop application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "jraemu"
+path = "src/main.rs"
+
+[dependencies]
+jraemu-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+clap.workspace = true
+minifb.workspace = true
+env_logger.workspace = true
+image.workspace = true
+crc32fast.workspace = true
