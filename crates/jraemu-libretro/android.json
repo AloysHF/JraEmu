@@ -1,0 +1,14 @@
+{
+    "corename": "jraemu",
+    "corename_display": "JraEmu",
+    "package_name": "com.aloyshf.jraemu",
+    "version": "0.1.0",
+    "author": "Aloys",
+    "license": "BSD-3-Clause",
+    "description": "MTK apple/JRA application emulator",
+    "input": {
+        "pixel_format": "xrgb8888",
+        "preset": "dpad-abcd-select",
+        "save_state_format": 1
+    }
+}
