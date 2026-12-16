@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      matrix:
+        include:
+          - { platform: ubuntu-latest, target: x86_64-unknown-linux-gnu, artifact: jraemu-linux-x86_64 }
+          - { platform: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, artifact: jraemu-linux-aarch64 }
+          - { platform: macos-latest, target: x86_64-apple-darwin, artifact: jraemu-macos-x86_64 }
+          - { platform: macos-latest, target: aarch64-apple-darwin, artifact: jraemu-macos-aarch64 }
+          - { platform: windows-latest, target: x86_64-pc-windows-msvc, artifact: jraemu-windows-x86_64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --workspace --release --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            target/${{ matrix.target }}/release/jraemu*
+            !target/**/*.d
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: artifacts/**/*

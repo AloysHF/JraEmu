@@ -1,0 +1,65 @@
+# For libRetro buildbot (NOT for GitLab-proper).
+# Keep the job matrix in step with .github/workflows/release.yml.
+
+include:
+  - https://raw.githubusercontent.com/libretro-infrastructure/ci-templates/rust/v1/windows-x64.yml
+  - https://raw.githubusercontent.com/libretro-infrastructure/ci-templates/rust/v1/windows-i686.yml
+  - https://raw.githubusercontent.com/libretro-infrastructure/ci-templates/rust/v1/linux-x64.yml
+  - https://raw.githubusercontent.com/libretro-infrastructure/ci-templates/rust/v1/linux-i686.yml
+  - https://raw.githubusercontent.com/libretro-infrastructure/ci-templates/rust/v1/linux-aarch64.yml
+  - https://raw.githubusercontent.com/libretro-infrastructure/ci-templates/rust/v1/apple.yml
+  - https://raw.githubusercontent.com/libretro-infrastructure/ci-templates/rust/v1/android-jni.yml
+  - https://raw.githubusercontent.com/libretro-infrastructure/ci-templates/rust/v1/webos.yml
+  - https://raw.githubusercontent.com/libretro-infrastructure/ci-templates/rust/v1/libounce.yml
+
+.core-defs:
+  variables:
+    CORENAME: jraemu
+
+stages:
+  - build-prepare
+  - build-shared
+  - build-static
+
+libretro-build-windows-x64:
+  extends: [.core-defs, .windows-x64]
+  stage: build-shared
+
+libretro-build-windows-i686:
+  extends: [.core-defs, .windows-i686]
+  stage: build-shared
+
+libretro-build-linux-x64:
+  extends: [.core-defs, .linux-x64]
+  stage: build-shared
+
+libretro-build-linux-i686:
+  extends: [.core-defs, .linux-i686]
+  stage: build-shared
+
+libretro-build-linux-aarch64:
+  extends: [.core-defs, .linux-aarch64]
+  stage: build-shared
+
+libretro-build-macos:
+  extends: [.core-defs, .apple]
+  stage: build-shared
+
+android-arm64-v8a:
+  extends: [.core-defs, .android-jni]
+  variables:
+    ABI: arm64-v8a
+
+android-armeabi-v7a:
+  extends: [.core-defs, .android-jni]
+  variables:
+    ABI: armeabi-v7a
+
+libretro-build-webos-armv7a:
+  extends: [.core-defs, .webos]
+  stage: build-shared
+
+libretro-build-libounce-aarch64:
+  extends: [.core-defs, .libounce]
+  stage: build-static
+  allow_failure: true

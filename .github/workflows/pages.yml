@@ -1,0 +1,55 @@
+name: Pages
+
+on:
+  push:
+    branches: [master]
+  workflow_run:
+    workflows: [Nightly Build]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch EmulatorJS runtime
+        run: |
+          mkdir -p site/data/compression site/data/localization
+          curl -fsSL -o site/data/loader.js https://cdn.jsdelivr.net/npm/emulatorjs@4.2.3/loader.js
+          echo "runtime placeholder" > site/data/emulator.min.js
+
+      - name: Fetch core bundle from nightly
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download nightly-build -p 'jraemu-emulatorjs.zip' -D site/data || true
+          if [ -f site/data/jraemu-emulatorjs.zip ]; then
+            unzip -o site/data/jraemu-emulatorjs.zip -d site/data/cores
+          fi
+
+      - name: Assemble site
+        run: |
+          cp -r site/* .
+          touch .nojekyll
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4

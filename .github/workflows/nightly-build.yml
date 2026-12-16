@@ -1,0 +1,57 @@
+name: Nightly Build
+
+on:
+  schedule:
+    - cron: '30 0 * * *'
+  workflow_dispatch:
+  push:
+    branches: [master]
+
+concurrency:
+  group: nightly-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      matrix:
+        include:
+          - { platform: ubuntu-latest, target: x86_64-unknown-linux-gnu, artifact: jraemu-linux-x86_64 }
+          - { platform: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, artifact: jraemu-linux-aarch64 }
+          - { platform: macos-latest, target: x86_64-apple-darwin, artifact: jraemu-macos-x86_64 }
+          - { platform: macos-latest, target: aarch64-apple-darwin, artifact: jraemu-macos-aarch64 }
+          - { platform: windows-latest, target: x86_64-pc-windows-msvc, artifact: jraemu-windows-x86_64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --workspace --release --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          retention-days: 7
+          path: |
+            target/${{ matrix.target }}/release/jraemu*
+            !target/**/*.d
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Pack and publish rolling nightly
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete nightly-build --yes || true
+          git tag -f nightly-build
+          git push -f origin nightly-build
+          gh release create nightly-build artifacts/**/* --prerelease --title "Nightly Build"
