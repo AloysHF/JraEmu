@@ -1,0 +1,26 @@
+[package]
+name = "jraemu-tools"
+version.workspace = true
+edition.workspace = true
+description = "Inspection and headless tools for JRA packages"
+license.workspace = true
+
+[dependencies]
+jraemu-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+log.workspace = true
+env_logger.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[[bin]]
+name = "jra_info"
+path = "src/bin/jra_info.rs"
+
+[[bin]]
+name = "jra_extract"
+path = "src/bin/jra_extract.rs"
+
+[[bin]]
+name = "jra_headless"
+path = "src/bin/jra_headless.rs"
