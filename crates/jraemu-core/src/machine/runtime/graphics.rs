@@ -14,6 +14,61 @@ impl Runtime {
         let unknown = || call.unknown();
         let m = &mut self.mem;
         match (interface, slot) {
+            (IDISPLAY, 0x00) => {
+                let n = m.word(DISPLAY + 4)?.wrapping_add(1);
+                m.put(DISPLAY + 4, n)?;
+                Ok(n)
+            }
+            (IDISPLAY, 0x04) => {
+                let n = m.word(DISPLAY + 4)?.saturating_sub(1);
+                m.put(DISPLAY + 4, n)?;
+                Ok(0)
+            }
+            (IGRAPHICS_VT, 0x00) => {
+                let n = m.word(a + 4)?.wrapping_add(1);
+                m.put(a + 4, n)?;
+                Ok(n)
+            }
+            (IGRAPHICS_VT, 0x04) => {
+                let n = m.word(a + 4)?.wrapping_sub(1);
+                m.put(a + 4, n)?;
+                if n == 0 {
+                    let deps = [m.word(a + 0x14)?, m.word(a + 0x10)?, m.word(a + 0xc)?];
+                    for p in deps {
+                        if p == 0 {
+                            continue;
+                        }
+                        let count = m.word(p + 4)?.wrapping_sub(1);
+                        m.put(p + 4, count)?;
+                        if count == 0 && p != DISPLAY && p != SHELL {
+                            self.alpha.remove(&p);
+                            self.heap.release(m, p, true)?;
+                        }
+                    }
+                    let extra = m.word(a + 0x60)?;
+                    if extra != 0 {
+                        self.heap.release(m, extra, false)?;
+                    }
+                    self.heap.release(m, a, false)?;
+                }
+                Ok(0)
+            }
+            (IGRAPHICS_VT, 0x0c | 0x14 | 0x24 | 0x40 | 0x80..=0x8c | 0x90) => Ok(a),
+            (IGRAPHICS_VT, 0x18 | 0x1c | 0x30 | 0x34 | 0x38 | 0x3c) => Ok(1),
+            (
+                IGRAPHICS_VT,
+                0x08
+                | 0x10
+                | 0x20
+                | 0x28
+                | 0x2c
+                | 0x44
+                | 0x48
+                | 0x4c
+                | 0x50..=0x78
+                | 0x7c
+                | 0x94..=0xac,
+            ) => Ok(0),
             (ISHELL, 0x4c) if c == 0 && d == 0x1001021 => {
                 let name = cstring(m, b)?.to_ascii_lowercase();
                 log::debug!("bitmap {name:?}");
@@ -147,7 +202,8 @@ impl Runtime {
                 }
                 Ok(0)
             }
-            (IDISPLAY, 0x1c) => {
+            (IDISPLAY, 0x1c) | (IDISPLAY, 0x84) => {
+                let ret = if slot == 0x84 { 1 } else { 0 };
                 for (pixel, bytes) in screen.pixels.iter_mut().zip(
                     m.read(LCD, screen.resolution.pixel_count() * 2)?
                         .as_chunks::<2>()
@@ -157,7 +213,7 @@ impl Runtime {
                 }
                 screen.dirty = true;
                 self.presentations += 1;
-                Ok(0)
+                Ok(ret)
             }
             (IDISPLAY, 0x3c) | (IDISPLAY, 0x40) | (IBITMAP, 0x00) | (IBITMAP, 0x04) => {
                 let obj = if interface == IDISPLAY { BITMAP } else { a };
@@ -167,6 +223,10 @@ impl Runtime {
                     .wrapping_add(if slot == 4 { u32::MAX } else { 1 });
                 m.put(refs, n)?;
                 if n == 0 && obj != BITMAP {
+                    let pixels = m.word(obj.wrapping_add(0x20))?;
+                    if pixels != 0 {
+                        self.heap.release(m, pixels, true)?;
+                    }
                     self.alpha.remove(&obj);
                     self.heap.release(m, obj, true)?;
                 }
@@ -183,6 +243,57 @@ impl Runtime {
                 m.put(b, m.half(a.wrapping_add(0x14))? as u32)?;
                 m.put(b.wrapping_add(4), m.half(a.wrapping_add(0x16))? as u32)?;
                 m.put(b.wrapping_add(8), 16)?;
+                Ok(0)
+            }
+            (IBITMAP, 0x38) => {
+                if a == 0 {
+                    return Ok(1);
+                }
+                m.put(a.wrapping_add(0x10), b)?;
+                m.write(a.wrapping_add(0x21), 1)?[0] = 1;
+                Ok(0)
+            }
+            (IBITMAP, 0x3c) => {
+                if a == 0 || b == 0 {
+                    return Ok(1);
+                }
+                m.put(b, m.word(a.wrapping_add(0x10))?)?;
+                Ok(0)
+            }
+            (IBITMAP, 0x44) => {
+                let data = m.read(b, c as usize)?.to_vec();
+                let image = image::load_from_memory(&data)
+                    .map_err(|err| JraError::Decode(err.to_string()))?
+                    .into_rgba8();
+                let (w, h) = image.dimensions();
+                if w == 0 || h == 0 || w > 2048 || h > 2048 {
+                    return Ok(0x14);
+                }
+                let old = m.word(a.wrapping_add(0x20))?;
+                if old != 0 {
+                    self.heap.release(m, old, true)?;
+                }
+                let pixels = self.heap.alloc(m, 2 * w * h, true)?;
+                if pixels == 0 {
+                    return Ok(0x14);
+                }
+                for (pixel, rgb) in image.pixels().zip(
+                    m.write(pixels, (2 * w * h) as usize)?
+                        .as_chunks_mut::<2>()
+                        .0,
+                ) {
+                    let color = rgb565(u32::from_le_bytes(pixel.0));
+                    rgb.copy_from_slice(&color.to_le_bytes());
+                }
+                m.put(a.wrapping_add(8), pixels)?;
+                m.put(a.wrapping_add(0x20), pixels)?;
+                m.write(a.wrapping_add(0x14), 2)?
+                    .copy_from_slice(&(w as u16).to_le_bytes());
+                m.write(a.wrapping_add(0x16), 2)?
+                    .copy_from_slice(&(h as u16).to_le_bytes());
+                m.put(a.wrapping_add(0x18), w)?;
+                m.put(a.wrapping_add(0x1c), 16)?;
+                self.alpha.insert(a, image.pixels().map(|p| p[3]).collect());
                 Ok(0)
             }
             (IDISPLAY, 0x48) => {
@@ -321,5 +432,6 @@ pub(super) fn bitmap(m: &mut Memory, ptr: u32, data: u32, w: u32, h: u32) -> Res
     m.put(ptr + 0x14, w | (h << 16))?;
     m.put(ptr + 0x18, w)?;
     m.put(ptr + 0x1c, 16)?;
+    m.put(ptr + 0x20, 0)?;
     Ok(())
 }

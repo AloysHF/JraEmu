@@ -1,8 +1,8 @@
 //! Native module calls and platform service gates. Addresses are private to
 //! this guest map. Only table offsets and object layouts belong to the ABI.
-use super::{cpu::Cpu, heap::Heap, memory::Memory, MemoryVfs, Screen};
+use super::{cpu::Cpu, heap::Heap, memory::Memory, InputState, JraKey, MemoryVfs, Screen};
 use crate::{JraError, JraMachine, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 const HELPER: u32 = 0x10000;
 const SHELL: u32 = 0x11000;
@@ -20,11 +20,18 @@ const BITMAP: u32 = 0x1d000;
 const CLIP: u32 = BITMAP + 0x4c;
 const TAPI: u32 = 0x1c000;
 const NET: u32 = 0x1b000;
+const IGRAPHICS: u32 = 0x1e000;
+const IMEDIA: u32 = 0x1f000;
+const ITHREAD: u32 = 0x1f200;
 const GATES: u32 = 0x20000;
 const STACK: u32 = 0xff0000;
+const THREAD_STACK: u32 = 0xfe0000;
+const RESUME_SENTINEL: u32 = 0x00f2_f2f2;
 
 mod graphics;
+mod media;
 mod stdlib;
+mod thread;
 
 const ISHELL: u32 = SHELL + 0x100;
 const IFILE: u32 = FILE + 0x100;
@@ -33,6 +40,9 @@ const IDISPLAY: u32 = DISPLAY + 0x100;
 const INETMGR: u32 = NET + 0x100;
 const IBITMAP: u32 = BITMAP + 0x100;
 const ITAPI: u32 = TAPI + 0x100;
+const IGRAPHICS_VT: u32 = IGRAPHICS + 0x100;
+const IMEDIA_VT: u32 = IMEDIA + 0x100;
+const ITHREAD_VT: u32 = ITHREAD + 0x100;
 
 const TABLES: &[(u32, u32)] = &[
     (HELPER, 0x1a0),
@@ -45,6 +55,9 @@ const TABLES: &[(u32, u32)] = &[
     (INETMGR, 0x44),
     (IBITMAP, 0x50),
     (ITAPI, 0x2c),
+    (IGRAPHICS_VT, 0xb0),
+    (IMEDIA_VT, 0x38),
+    (ITHREAD_VT, 0x30),
 ];
 
 #[derive(Clone, Copy)]
@@ -72,7 +85,17 @@ pub(crate) struct Runtime {
     pub(crate) presentations: u64,
     ticks: u64,
     timers: Vec<(u64, u32, u32)>,
+    messages: VecDeque<(u32, u32, u32)>,
+    threads: Vec<u32>,
+    thread_cpus: BTreeMap<u32, Cpu>,
+    thread_yield: Option<u32>,
+    thread_exit: Option<(u32, u32)>,
     files: BTreeMap<u32, (String, usize)>,
+    media_state: u32,
+    rand_state: u32,
+    app: u32,
+    handler: u32,
+    keys_down: u32,
 }
 
 impl Runtime {
@@ -88,8 +111,9 @@ impl Runtime {
             }
         }
         for obj in [SHELL, FILE, DISPLAY, NET, TAPI, BITMAP] {
-            mem.put(obj, obj + 0x100)?
+            mem.put(obj, obj + 0x100)?;
         }
+        mem.put(DISPLAY + 4, 1)?;
         mem.put(MANAGER, IFILEMGR)?;
         mem.put(HELPER + 0x190, EXT)?;
         mem.put(HELPER + 0x19c, OS)?;
@@ -102,7 +126,17 @@ impl Runtime {
             presentations: 0,
             ticks: 0,
             timers: vec![],
+            messages: VecDeque::new(),
+            threads: vec![],
+            thread_cpus: BTreeMap::new(),
+            thread_yield: None,
+            thread_exit: None,
             files: BTreeMap::new(),
+            media_state: 1,
+            rand_state: 0x1234_5678,
+            app: 0,
+            handler: 0,
+            keys_down: 0,
         })
     }
 
@@ -161,6 +195,8 @@ impl Runtime {
         }
         let handle = rt.mem.word(rt.mem.word(app)?.wrapping_add(8))?;
         rt.call(handle, &[app, 0, 0, EVENT], fs, screen, &mut budget)?;
+        rt.app = app;
+        rt.handler = handle;
         Ok(rt)
     }
 
@@ -185,23 +221,122 @@ impl Runtime {
             }
             *budget = budget.checked_sub(1).ok_or(JraError::Budget { pc })?;
             if (0x30000..0x40000).contains(&pc) {
-                self.cpu.r[0] = self.service(fs, screen)?;
+                let value = self.service(fs, screen)?;
+                self.cpu.r[0] = value;
                 self.cpu.bx(self.cpu.r[14]);
             } else {
-                self.cpu
-                    .step(&mut self.mem)
-                    .inspect_err(|_| log::debug!("pc={pc:08x} r={:x?}", self.cpu.r))?;
+                self.cpu.step(&mut self.mem)?;
             }
         }
     }
 
-    pub fn frame(&mut self, fs: &MemoryVfs, screen: &mut Screen, mut budget: u64) -> Result<()> {
+    pub fn frame(
+        &mut self,
+        fs: &MemoryVfs,
+        screen: &mut Screen,
+        input: &InputState,
+        mut budget: u64,
+    ) -> Result<()> {
         self.ticks += 1;
+        self.deliver_keys(input, fs, screen, &mut budget)?;
+        self.dispatch_messages(fs, screen, &mut budget)?;
+        self.run_threads(fs, screen, &mut budget)?;
         let now = self.ticks * 1000 / 30;
         while self.timers.first().is_some_and(|t| t.0 <= now) {
             let (_, callback, arg) = self.timers.remove(0);
-            self.call(callback, &[arg], fs, screen, &mut budget)?;
+            if callback == RESUME_SENTINEL {
+                self.resume_thread(arg, fs, screen, &mut budget)?;
+            } else {
+                self.call(callback, &[arg], fs, screen, &mut budget)?;
+            }
+            self.dispatch_messages(fs, screen, &mut budget)?;
+            self.run_threads(fs, screen, &mut budget)?;
         }
+        Ok(())
+    }
+
+    fn dispatch_messages(
+        &mut self,
+        fs: &MemoryVfs,
+        screen: &mut Screen,
+        budget: &mut u64,
+    ) -> Result<()> {
+        // Events queued by a handler are delivered before the next input or timer.
+        let mut budget_events = 256;
+        while let Some((event, wparam, dwparam)) = self.messages.pop_front() {
+            budget_events -= 1;
+            if budget_events == 0 {
+                return Err(JraError::Budget { pc: self.cpu.r[15] });
+            }
+            self.call(
+                self.handler,
+                &[self.app, event, wparam, dwparam],
+                fs,
+                screen,
+                budget,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn deliver_keys(
+        &mut self,
+        input: &InputState,
+        fs: &MemoryVfs,
+        screen: &mut Screen,
+        budget: &mut u64,
+    ) -> Result<()> {
+        const KEYS: [JraKey; 19] = [
+            JraKey::Up,
+            JraKey::Down,
+            JraKey::Left,
+            JraKey::Right,
+            JraKey::Ok,
+            JraKey::LeftSoft,
+            JraKey::RightSoft,
+            JraKey::Star,
+            JraKey::Hash,
+            JraKey::Digits(0),
+            JraKey::Digits(1),
+            JraKey::Digits(2),
+            JraKey::Digits(3),
+            JraKey::Digits(4),
+            JraKey::Digits(5),
+            JraKey::Digits(6),
+            JraKey::Digits(7),
+            JraKey::Digits(8),
+            JraKey::Digits(9),
+        ];
+        let mut mask = 0u32;
+        for (i, &key) in KEYS.iter().enumerate() {
+            let bit = 1u32 << i;
+            let now = input.is_down(key);
+            let was = self.keys_down & bit != 0;
+            if now {
+                mask |= bit;
+            }
+            if now == was {
+                continue;
+            }
+            let avk = match key {
+                JraKey::Up => 0xe031,
+                JraKey::Down => 0xe032,
+                JraKey::Left => 0xe033,
+                JraKey::Right => 0xe034,
+                JraKey::Ok => 0xe035,
+                JraKey::LeftSoft => 0xe036,
+                JraKey::RightSoft => 0xe037,
+                JraKey::Star => 0xe02b,
+                JraKey::Hash => 0xe02c,
+                JraKey::Digits(d) => 0xe021 + u32::from(d.min(9)),
+            };
+            let event = if now { 0x101 } else { 0x102 };
+            self.call(self.handler, &[self.app, event, avk, 0], fs, screen, budget)?;
+            if now {
+                self.call(self.handler, &[self.app, 0x100, avk, 0], fs, screen, budget)?;
+            }
+        }
+        self.keys_down = mask;
         Ok(())
     }
 
@@ -226,9 +361,11 @@ impl Runtime {
         let m = &mut self.mem;
         match (interface, slot) {
             (HELPER | OS | EXT, _) => self.stdlib(interface, slot, call),
-            (IDISPLAY | IBITMAP, _) | (ISHELL, 0x4c) => {
+            (IDISPLAY | IBITMAP | IGRAPHICS_VT, _) | (ISHELL, 0x4c) => {
                 self.graphics(interface, slot, call, fs, screen)
             }
+            (IMEDIA_VT, _) => self.media(slot, call),
+            (ITHREAD_VT, _) => self.thread(slot, call),
             (ISHELL, 0x00) | (ISHELL, 0x04) => {
                 let n = m
                     .word(SHELL + 4)?
@@ -242,32 +379,155 @@ impl Runtime {
                     0x01001003 => MANAGER,
                     0x0100102e => NET,
                     0x01001007 => TAPI,
+                    0x01005501 | 0x01005502 | 0x01005503 | 0x01005504 | 0x0100550a | 0x0100550b => {
+                        let Some(fmt) = media::format(b) else {
+                            return Ok(0xe);
+                        };
+                        let obj = self.heap.alloc(m, 0x1b0, false)?;
+                        if obj == 0 {
+                            return Ok(2);
+                        }
+                        m.put(obj, IMEDIA_VT)?;
+                        m.put(obj + 4, 1)?;
+                        m.put(obj + 0x38, 1)?;
+                        m.put(obj + 0x3c, fmt)?;
+                        m.put(obj + 0x40, 1)?;
+                        m.put(obj + 0x44, b)?;
+                        m.put(obj + 0x48, SHELL)?;
+                        m.put(obj + 0x174, u32::MAX)?;
+                        let n = m.word(SHELL + 4)?.wrapping_add(1);
+                        m.put(SHELL + 4, n)?;
+                        m.put(c, obj)?;
+                        return Ok(0);
+                    }
+                    0x01001021 => {
+                        let obj = self.heap.alloc(m, 0x100, true)?;
+                        if obj == 0 {
+                            return Ok(2);
+                        }
+                        graphics::bitmap(m, obj, obj + 0x100, 0, 0)?;
+                        m.put(c, obj)?;
+                        return Ok(0);
+                    }
+                    0x01001017 => {
+                        let obj = self.heap.alloc(m, 0x60, false)?;
+                        if obj == 0 {
+                            return Ok(2);
+                        }
+                        m.put(obj, ITHREAD_VT)?;
+                        m.put(obj + 4, 1)?;
+                        m.put(obj + 8, SHELL)?;
+                        m.put(c, obj)?;
+                        return Ok(0);
+                    }
+                    0x01002001 => {
+                        let obj = self.heap.alloc(m, 0x11c, false)?;
+                        if obj == 0 {
+                            return Ok(2);
+                        }
+                        m.put(obj, IGRAPHICS_VT)?;
+                        m.put(obj + 4, 1)?;
+                        m.put(obj + 0xc, SHELL)?;
+                        m.put(obj + 0x10, DISPLAY)?;
+                        m.put(obj + 0x24, 0xffff_fffe)?;
+                        m.put(obj + 0x30, 2 | (1 << 8))?;
+                        m.write(obj + 0x67, 2)?.copy_from_slice(&[0, 1]);
+                        let n = m.word(SHELL + 4)?.wrapping_add(1);
+                        m.put(SHELL + 4, n)?;
+                        m.put(c, obj)?;
+                        return Ok(0);
+                    }
                     _ => return Err(unknown()),
                 };
                 m.put(c, obj)?;
                 Ok(0)
             }
-            (ISHELL, 0x2c) if c != d => {
+            (ISHELL, 0x2c) => {
+                let (callback, arg) = if c == d && c != 0 {
+                    (m.word(c + 0x10)?, m.word(c + 0x14)?)
+                } else {
+                    (c, d)
+                };
                 let time = self.ticks * 1000 / 30 + b as u64;
                 let i = self.timers.partition_point(|t| t.0 <= time);
-                self.timers.insert(i, (time, c, d));
+                self.timers.insert(i, (time, callback, arg));
                 Ok(0)
             }
             (ISHELL, 0x30) => {
-                self.timers.retain(|t| t.1 != b || t.2 != c);
+                let (callback, arg) = if b == c && b != 0 {
+                    (m.word(b + 0x10)?, m.word(b + 0x14)?)
+                } else {
+                    (b, c)
+                };
+                self.timers.retain(|t| t.1 != callback || t.2 != arg);
                 Ok(0)
+            }
+            (INETMGR, 0x00) | (INETMGR, 0x04) | (IFILEMGR, 0x00) => {
+                let n = m
+                    .word(NET + 4)?
+                    .wrapping_add(if slot == 0 { 1 } else { u32::MAX });
+                m.put(NET + 4, n)?;
+                Ok(n)
             }
             (INETMGR, 0x14) => Ok(0), // OpenSocket unavailable.
             (INETMGR, 0x40) => {
                 m.put(NET + 8, b)?;
                 Ok(0)
             }
-            (INETMGR, 0x30) => Ok(0), // No provisioned network profiles.
+            (INETMGR, 0x30) => Ok(10), // APPLE_GetDataCountSize.
+            (INETMGR, 0x38) => {
+                if b >= 10 || c == 0 {
+                    return Ok(1);
+                }
+                m.write(c, 0x84)?.fill(0);
+                m.write(c + 0x82, 1)?[0] = b as u8;
+                Ok(0)
+            }
+            (ISHELL, 0x88) => {
+                log::debug!("register notify cls={c:#x} mask={d:#x} pfn={b:#x}");
+                Ok(0)
+            }
+            (ISHELL, 0x54) => {
+                let s0 = m.word(call.sp)?;
+                let s1 = m.word(call.sp.wrapping_add(4))?;
+                log::debug!("send event {b:#x} {c:#x} {d:#x} {s0:#x} {s1:#x}");
+                let id = m.word(SHELL + 8)?;
+                if c == id {
+                    self.messages.push_back((d, s0 & 0xffff, s1));
+                }
+                Ok(1)
+            }
+            (ISHELL, 0x14) => {
+                log::debug!("start applet {b:#x} {c:#x} {d:#x} unavailable");
+                Ok(1)
+            }
+            (ISHELL, 0x18) => Ok(0),
+            (ISHELL, 0x1c) => Ok(0),
+            (ISHELL, 0x20) => Ok(self.app),
+            (ISHELL, 0x10) => {
+                if a != 0 && b != 0 {
+                    m.write(b, 0x40)?.fill(0);
+                    let values = [
+                        (0u32, screen.resolution.width),
+                        (2, screen.resolution.height),
+                        (8, 4),
+                        (0xa, 0xff),
+                        (0xc, 0x1f4),
+                        (0xe, 0x10),
+                    ];
+                    for (off, value) in values {
+                        m.write(b + off, 2)?
+                            .copy_from_slice(&(value as u16).to_le_bytes());
+                    }
+                }
+                Ok(0)
+            }
             (ISHELL, 0xb0) => {
                 log::debug!("device query {b:#x} unavailable");
                 Ok(1)
             }
             (IFILEMGR, 0x1c) => Ok(u32::from(!fs.exists(&cstring(m, b)?.to_ascii_lowercase()))),
+            (IFILEMGR, 0x4c) => Ok(b'C' as u32), // Root removable drive letter.
             (IFILEMGR, 0x10) | (IFILEMGR, 0x14) | (IFILEMGR, 0x18) => Ok(1), // Read-only volume.
             (IFILEMGR, 0x04) => Ok(0),
             (IFILEMGR, 0x08) | (IFILEMGR, 0x0c) => {
@@ -290,22 +550,64 @@ impl Runtime {
                     return Ok(0);
                 };
                 m.put(handle, IFILE)?;
+                m.put(handle + 4, 1)?;
                 self.files.insert(handle, (path, 0));
                 Ok(handle)
+            }
+            (IFILE, 0x00) => {
+                let n = m.word(a + 4)?.wrapping_add(1);
+                m.put(a + 4, n)?;
+                Ok(n)
             }
             (IFILE, 0x04) => {
                 self.files.remove(&a).ok_or_else(unknown)?;
                 Ok(0)
             }
+            (IFILE, 0x08) => {
+                self.files.get(&a).ok_or_else(unknown)?;
+                Ok(1)
+            }
             (IFILE, 0x0c) => {
                 let (path, pos) = self.files.get_mut(&a).ok_or_else(unknown)?;
                 let bytes = fs.bytes(path)?;
-                let n = (c as usize).min(bytes.len() - *pos);
+                let n = (c as usize).min(bytes.len().saturating_sub(*pos));
                 if n > 0 {
                     m.write(b, n)?.copy_from_slice(&bytes[*pos..*pos + n]);
                     *pos += n
                 }
                 Ok(n as u32)
+            }
+            (IFILE, 0x14) => Ok(0),
+            (IFILE, 0x18) => {
+                if a == 0 || b == 0 {
+                    return Ok(1);
+                }
+                let (path, _) = self.files.get(&a).ok_or_else(unknown)?;
+                let size = fs.bytes(path)?.len() as u32;
+                m.write(b, 0x4c)?.fill(0);
+                m.put(b.wrapping_add(8), size)?;
+                Ok(0)
+            }
+            (IFILE, 0x1c) => {
+                let (path, pos) = self.files.get_mut(&a).ok_or_else(unknown)?;
+                let len = fs.bytes(path)?.len() as i64;
+                let offset = c as i32 as i64;
+                let target = match b {
+                    0 => offset,
+                    1 => len + offset,
+                    2 => *pos as i64 + offset,
+                    _ => return Ok(1),
+                };
+                if !(0..=len).contains(&target) {
+                    return Ok(1);
+                }
+                *pos = target as usize;
+                Ok(0)
+            }
+            (IFILE, 0x20) => Ok(1),
+            (IFILE, 0x30) => {
+                let (path, _) = self.files.get(&a).ok_or_else(unknown)?;
+                Ok(fs.bytes(path)?.len() as u32)
             }
             _ => Err(unknown()),
         }

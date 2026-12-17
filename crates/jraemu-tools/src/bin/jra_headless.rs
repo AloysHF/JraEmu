@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use jraemu_core::{JraMachine, JraPackage};
+use jraemu_core::{JraKey, JraMachine, JraPackage};
 
 #[derive(Parser, Debug)]
 #[command(name = "jra_headless", about = "Headless JRA machine harness")]
@@ -23,6 +23,10 @@ struct Args {
     /// Write a PNG screenshot of the presented frame
     #[arg(short = 'S', long)]
     screenshot: Option<PathBuf>,
+
+    /// Schedule a key press at a frame, e.g. `5:ok` (released on the next frame)
+    #[arg(long = "press", value_name = "FRAME:KEY")]
+    press: Vec<String>,
 }
 
 impl Args {
@@ -53,8 +57,26 @@ fn main() -> Result<()> {
         machine.state()
     );
 
+    let mut presses = Vec::new();
+    for spec in &args.press {
+        let (frame, name) = spec
+            .split_once(':')
+            .with_context(|| format!("expected FRAME:KEY, got {spec}"))?;
+        let frame: u64 = frame
+            .parse()
+            .with_context(|| format!("bad frame in {spec}"))?;
+        let key = JraKey::from_name(name).with_context(|| format!("invalid key in {spec}"))?;
+        presses.push((frame, key));
+    }
     machine.boot(args.instruction_limit)?;
-    for _ in 0..args.frames {
+    for i in 0..args.frames {
+        for &(frame, key) in &presses {
+            if frame == i {
+                machine.input.set(key, true);
+            } else if frame + 1 == i {
+                machine.input.set(key, false);
+            }
+        }
         machine.run_frame(args.instruction_limit)?;
     }
     println!(

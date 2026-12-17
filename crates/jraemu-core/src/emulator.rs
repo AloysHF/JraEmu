@@ -223,7 +223,7 @@ impl JraMachine {
             .runtime
             .as_mut()
             .ok_or_else(|| JraError::Unsupported("machine is not booted".into()))?;
-        if let Err(error) = rt.frame(&self.fs, &mut self.screen, instruction_limit) {
+        if let Err(error) = rt.frame(&self.fs, &mut self.screen, &self.input, instruction_limit) {
             // A partially executed callback cannot be resumed as a fresh frame.
             self.runtime = None;
             self.state = MachineState::Loaded;

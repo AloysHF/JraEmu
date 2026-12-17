@@ -24,6 +24,9 @@ impl Heap {
             serial: 16,
         })
     }
+    pub fn available(&self) -> u32 {
+        self.free.values().copied().sum()
+    }
     pub fn alloc(&mut self, m: &mut Memory, n: u32, helper: bool) -> Result<u32> {
         let header = if helper { 16 } else { 0 };
         if n > END - START {
