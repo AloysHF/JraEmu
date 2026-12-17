@@ -70,7 +70,7 @@ impl JraPackage {
         for i in 0..archive.len() {
             let entry = archive.by_index(i)?;
             out.push(PackageEntry {
-                name: entry.name().to_owned(),
+                name: entry.name()?.into_owned(),
                 size: entry.size(),
                 compressed_size: entry.compressed_size(),
                 is_dir: entry.is_dir(),
@@ -138,10 +138,10 @@ impl JraPackage {
         let mut written = 0usize;
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;
-            let Some(rel) = sanitize(entry.name()) else {
+            let name = entry.name()?.into_owned();
+            let Some(rel) = sanitize(&name) else {
                 return Err(JraError::InvalidContainer(format!(
-                    "unsafe member name: {}",
-                    entry.name()
+                    "unsafe member name: {name}"
                 )));
             };
             let out_path = root.join(rel);
