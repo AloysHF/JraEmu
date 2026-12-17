@@ -534,8 +534,6 @@ jobs:
   build-switch1:
     name: Build (Switch 1, libnx)
     runs-on: ubuntu-latest
-    # Experimental until the archive is linked and run on a console.
-    continue-on-error: true
     # RetroArch statically links each Switch 1 core into its own NRO, so the
     # archive is linked into a RetroArch NRO here. devkitPro's image carries
     # devkitA64, libnx and the Switch portlibs Makefile.libnx links against.
