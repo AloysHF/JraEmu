@@ -89,18 +89,17 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    // Guest program execution is not yet implemented. Present the boot frame
-    // and report the limitation instead of fabricating gameplay.
-    if let Err(e) = machine.boot(5_000_000) {
-        eprintln!("note: {e}");
-        machine.render_boot_frame();
-    }
+    machine.boot(5_000_000)?;
 
     if args.headless {
         for _ in 0..args.frames {
-            let _ = machine.run_frame(5_000_000);
+            machine.run_frame(5_000_000)?;
         }
         if let Some(path) = &args.screenshot {
+            anyhow::ensure!(
+                machine.presentations() > 0,
+                "guest has not presented a frame"
+            );
             let pixels = machine.frame_pixels();
             let w = machine.screen.resolution.width as u32;
             let h = machine.screen.resolution.height as u32;
@@ -152,7 +151,7 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
         window
             .update_with_buffer(&buffer, w, h)
             .context("failed to update window")?;
-        let _ = machine.run_frame(5_000_000);
+        machine.run_frame(5_000_000)?;
     }
     Ok(())
 }

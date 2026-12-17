@@ -65,7 +65,7 @@ impl JraPackage {
 
     /// Lists all members in central-directory order.
     pub fn entries(&self) -> Result<Vec<PackageEntry>> {
-        let mut archive = zip::ZipArchive::new(Cursor::new(self.data.as_slice()))?;
+        let mut archive = self.reader()?;
         let mut out = Vec::with_capacity(archive.len());
         for i in 0..archive.len() {
             let entry = archive.by_index(i)?;
@@ -79,9 +79,14 @@ impl JraPackage {
         Ok(out)
     }
 
+    /// Reuse the central directory while mounting an application's resources.
+    pub(crate) fn reader(&self) -> Result<zip::ZipArchive<Cursor<&[u8]>>> {
+        Ok(zip::ZipArchive::new(Cursor::new(self.data.as_slice()))?)
+    }
+
     /// Reads one member by exact name.
     pub fn read_entry(&self, name: &str) -> Result<Vec<u8>> {
-        let mut archive = zip::ZipArchive::new(Cursor::new(self.data.as_slice()))?;
+        let mut archive = self.reader()?;
         let mut entry = archive.by_name(name)?;
         let mut out = Vec::with_capacity(entry.size() as usize);
         entry.read_to_end(&mut out)?;
@@ -129,7 +134,7 @@ impl JraPackage {
             (!out.as_os_str().is_empty()).then_some(out)
         }
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(self.data.as_slice()))?;
+        let mut archive = self.reader()?;
         let mut written = 0usize;
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;

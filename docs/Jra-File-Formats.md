@@ -3,8 +3,8 @@
 The observed application entry points are little-endian ARM machine code.
 Execution traces include ARM-to-Thumb calls. There is no bytecode interpreter
 between the loader and these entries. An individual module can still implement
-its own data formats or interpreter. The Rust core prepares native images for
-inspection. Executing them and rendering a guest frame remain open work.
+its own data formats or interpreter. The Rust core prepares the outer image and
+executes the guest bootstrap and applet on supported paths.
 
 ## Package and manifest
 
@@ -146,8 +146,27 @@ process manager calls applet vtable + 8 with `(applet, event, parameter, data)`.
 Observed class IDs include `0x01001003` (file manager), `0x01001001`
 (display), `0x01001021` (memory bitmap), `0x01002001` (graphics) and
 `0x01001017` (thread). Display vtable offsets `0x14`, `0x18`, `0x1c` and
-`0x24` denote DrawRect, BitBlt, Update and Backlight. Their runtime behavior
-still needs implementation. `SXM_CallVia` is an indirect native call helper.
+`0x24` denote DrawRect, BitBlt, Update and Backlight. The display bridge supports the following
+subset of the observed ABI. Colors passed to DrawRect and SetColor place
+red, green and blue in bits 8–15, 16–23 and 24–31 respectively.
+
+| Method | Observed argument or result |
+|---|---|
+| Shell + `0x2c` | SetTimer takes delay in milliseconds, callback and context after the shell |
+| Shell + `0x4c` | LoadResObject with path, resource ID zero and class `0x01001021` returns a memory bitmap |
+| Bitmap + `0x30` | GetInfo writes width, height and depth as three u32 values |
+| Display + `0x10` | DrawText receives font, UCS-2 text and length, then x, y, rectangle and flags on the stack |
+| Display + `0x14` | Rectangle of four signed halfwords (x, y, width, height), outline and fill colors, then flags on the stack |
+| Display + `0x18` | Destination x, y and width, then height, source bitmap, source x, y and raster operation on the stack |
+| Display + `0x1c` | Update publishes the drawing surface |
+| Display + `0x3c` | GetDestination returns a referenced bitmap |
+| Display + `0x40` | GetDeviceBitmap writes the referenced bitmap through r1 and returns zero on success |
+| Display + `0x48`, `0x4c` | Set and get the clip rectangle |
+
+Guest code also reads bitmap pixels through the pointer at +8 and dimensions
+as u16 values at +0x14 and +0x16. The tested blits use raster operation 2.
+
+`SXM_CallVia` is an indirect native call helper.
 `SXM_888_MTK_MiniDo` at OS `0x6e0` queries capability `0x97aa` and calls
 a returned function with buffer and allocation arguments. The provider and
 its transform remain unidentified. Neither call was required on the traced
@@ -187,5 +206,5 @@ Run `cargo test -p jraemu-core` for synthetic fixtures, malformed inputs,
 known cipher outputs and relocation checks. With application data available,
 `cargo test -p jraemu-core --test corpus_smoke -- --ignored --nocapture`
 also checks manifest selection, key agreement, decryption, relocation,
-EDA decoding, packaged entries and DLL structure. These checks do not
+EDA decoding, packaged entries, DLL structure and a startup framebuffer. These checks do not
 measure gameplay compatibility.

@@ -234,3 +234,33 @@ fn native_modules() {
     );
     println!("DLL {dlls} (FA {bundles}, members {members}), opaque DLL {opaque}");
 }
+
+#[test]
+#[ignore = "requires installed applications"]
+fn abook_startup_presents_a_repeatable_rgb565_menu() {
+    let mut first = None;
+    for _ in 0..2 {
+        let mut machine = JraMachine::new();
+        machine
+            .load_directory(&corpus_root().join("abook"))
+            .unwrap();
+        machine.boot(5_000_000).unwrap();
+        assert_eq!(machine.state(), jraemu_core::MachineState::Booted);
+        assert_eq!(machine.screen.resolution, jraemu_core::Resolution::DEFAULT);
+        assert_eq!(machine.presentations(), 2);
+        assert!(machine.screen.take_dirty());
+        let frame = machine.screen.pixels.clone();
+        assert_eq!(frame.len(), 240 * 320);
+        assert!(frame.windows(2).any(|pair| pair[0] != pair[1]));
+        let bytes: Vec<_> = frame.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(crc32fast::hash(&bytes), 0x3b5a64f1);
+        if let Some(previous) = first.replace(frame.clone()) {
+            assert_eq!(previous, frame)
+        }
+        for _ in 0..60 {
+            machine.run_frame(5_000_000).unwrap()
+        }
+        assert_eq!(machine.frame(), 60);
+        assert_eq!(machine.screen.pixels, frame);
+    }
+}

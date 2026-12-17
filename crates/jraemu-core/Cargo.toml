@@ -14,6 +14,8 @@ lz4_flex.workspace = true
 crc32fast.workspace = true
 md5.workspace = true
 zip.workspace = true
+image.workspace = true
+unifont = "1.1"
 
 [dev-dependencies]
 cargo-husky = { version = "1", default-features = false, features = ["precommit-hook", "run-cargo-fmt", "run-cargo-clippy"] }

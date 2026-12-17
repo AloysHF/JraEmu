@@ -23,7 +23,7 @@ jraemu path/to/game.jra --screen 240x400
 | Option | Description |
 |---|---|
 | `--scale N` | Integer window scale factor |
-| `--virtual-keypad` | Show the on-screen keypad |
+| `--virtual-keypad` | Reserved for the on-screen keypad |
 | `--screen WxH` | Override the detected screen resolution |
 | `--info` | Print package information and exit |
 | `--headless` | Run without a window |
@@ -36,7 +36,7 @@ jraemu path/to/game.jra --screen 240x400
 jraemu path/to/game.jra --headless --frames 120 --screenshot shot.png
 ```
 
-## Controls
+## Planned controls
 
 | Action | Key |
 |---|---|
@@ -47,5 +47,16 @@ jraemu path/to/game.jra --headless --frames 120 --screenshot shot.png
 | `*`, `#` | `*`, `#` |
 | Exit | Escape |
 
-Guest execution is not yet implemented; the standalone frontend presents a
-deterministic boot frame from verified manifest metadata.
+Escape closes the desktop window. Guest key delivery and the virtual keypad
+are pending. The frontend runs the native startup path and uses a budget
+of 5,000,000 steps for boot and another 5,000,000 per frame. Both headless
+frontends report failures and require a guest display update for screenshots.
+
+Use the dedicated tool for a custom budget or a startup-only capture.
+
+```bash
+cargo run -p jraemu-tools --bin jra_headless -- path/to/app --frames 0 --instruction-limit 5000000 -S startup.png
+```
+
+Set `RUST_LOG=jraemu_core::machine::runtime=debug` to trace service calls.
+Append `,jraemu_core::cpu=trace` for an instruction and register trace.

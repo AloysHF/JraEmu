@@ -1,7 +1,4 @@
-//! Deterministic headless harness: load a package/directory, boot, run frames,
-//! and capture a screenshot. Guest program execution is not implemented; the
-//! tool reports that honestly via the machine's boot result.
-
+//! Run a guest headlessly and capture its presented framebuffer.
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -19,7 +16,7 @@ struct Args {
     #[arg(long, default_value_t = 60)]
     frames: u64,
 
-    /// Instruction budget per frame
+    /// Shared budget for boot, then a fresh budget per frame
     #[arg(long, default_value_t = 5_000_000)]
     instruction_limit: u64,
 
@@ -56,22 +53,21 @@ fn main() -> Result<()> {
         machine.state()
     );
 
-    match machine.boot(args.instruction_limit) {
-        Ok(()) => {
-            for _ in 0..args.frames {
-                machine.run_frame(args.instruction_limit)?;
-            }
-            println!("ran {} frames", machine.frame());
-        }
-        Err(e) => {
-            // Honest reporting: do not fabricate guest execution. We still
-            // render a deterministic boot frame for visual inspection.
-            println!("boot: {e}");
-            machine.render_boot_frame();
-        }
+    machine.boot(args.instruction_limit)?;
+    for _ in 0..args.frames {
+        machine.run_frame(args.instruction_limit)?;
     }
+    println!(
+        "ran {} frames, {} display updates",
+        machine.frame(),
+        machine.presentations()
+    );
 
     if let Some(path) = &args.screenshot {
+        anyhow::ensure!(
+            machine.presentations() > 0,
+            "guest has not presented a frame"
+        );
         let pixels = machine.frame_pixels();
         let (w, h) = (
             machine.screen.resolution.width as u32,

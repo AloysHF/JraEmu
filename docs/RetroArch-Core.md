@@ -38,8 +38,9 @@ frontend passes the package path and the core opens it directly.
 
 ## Core Options
 
-Guest execution is not yet implemented, so no behavior-affecting core options
-are exposed. Audio output is currently silent.
+The libretro frontend loads packages but does not yet invoke the native
+boot path used by the standalone and headless tools. No behavior-affecting
+core options are exposed. Audio output is currently silent.
 
 ## Save States
 

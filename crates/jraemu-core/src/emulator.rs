@@ -1,11 +1,12 @@
 //! Headless-drivable guest machine.
 
+use std::io::Read;
 use std::path::Path;
 
 use crate::error::{JraError, Result};
 use crate::format::{apple_data, eda::Module, AifManifest, JraPackage, SignatureFile};
 use crate::machine::loader::{self, LoadedModule};
-use crate::machine::{InputState, Resolution, Screen};
+use crate::machine::{runtime::Runtime, InputState, MemoryVfs, Resolution, Screen};
 use crate::save_state::{self, Snapshot};
 
 /// Emulator frame rate. The apple platform presents a 30 Hz display.
@@ -31,6 +32,8 @@ pub struct JraMachine {
     /// Encrypted manifest entry, before apple_data_out.
     pub block: Vec<u8>,
     signature: Vec<u8>,
+    pub(crate) fs: MemoryVfs,
+    runtime: Option<Runtime>,
     frame: u64,
     pc: u32,
     registers: Vec<u32>,
@@ -44,6 +47,16 @@ impl std::fmt::Debug for JraMachine {
             .field("frame", &self.frame)
             .finish_non_exhaustive()
     }
+}
+
+// Bound the expanded application snapshot independently of guest RAM.
+fn read_resource(reader: impl Read, remaining: &mut u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(*remaining + 1).read_to_end(&mut bytes)?;
+    *remaining = remaining
+        .checked_sub(bytes.len() as u64)
+        .ok_or_else(|| JraError::Unsupported("application exceeds 128 MiB VFS capacity".into()))?;
+    Ok(bytes)
 }
 
 impl JraMachine {
@@ -62,6 +75,8 @@ impl JraMachine {
             program: Vec::new(),
             block: Vec::new(),
             signature: Vec::new(),
+            fs: MemoryVfs::new(),
+            runtime: None,
             frame: 0,
             pc: 0,
             registers: vec![0; 16],
@@ -76,46 +91,80 @@ impl JraMachine {
             .filter(|e| !e.is_dir)
             .map(|e| e.name.as_str())
             .collect();
-        self.load_files(&names, |name| package.read_entry(name))
+        let mut archive = package.reader()?;
+        let mut remaining = 128 << 20;
+        self.load_files(&names, |name| {
+            read_resource(archive.by_name(name)?, &mut remaining)
+        })
     }
 
-    /// Load immediate children only. Never resolve a guest filename on the host.
+    /// Snapshot regular files without following directory links.
     pub fn load_directory(&mut self, dir: &Path) -> Result<()> {
-        let mut files = Vec::new();
-        for item in std::fs::read_dir(dir)? {
-            let item = item?;
-            if item.file_type()?.is_file() {
-                if let Ok(name) = item.file_name().into_string() {
-                    files.push(name);
+        let mut paths = std::collections::BTreeMap::new();
+        let mut todo = vec![dir.to_owned()];
+        while let Some(folder) = todo.pop() {
+            for item in std::fs::read_dir(folder)? {
+                let item = item?;
+                let ty = item.file_type()?;
+                if ty.is_dir() {
+                    todo.push(item.path())
+                } else if ty.is_file() {
+                    let path = item.path();
+                    if let Some(name) = path.strip_prefix(dir).unwrap().to_str() {
+                        paths.insert(name.replace('\\', "/"), path);
+                    }
                 }
             }
         }
-        let names: Vec<_> = files.iter().map(String::as_str).collect();
-        self.load_files(&names, |name| Ok(std::fs::read(dir.join(name))?))
+        let mut names: Vec<_> = paths.keys().map(String::as_str).collect();
+        names.sort_by_key(|n| n.contains('/'));
+        if !names
+            .iter()
+            .any(|n| !n.contains('/') && n.to_ascii_lowercase().ends_with(".aif"))
+        {
+            return Err(JraError::InvalidManifest("no application manifest".into()));
+        }
+        let mut remaining = 128 << 20;
+        self.load_files(&names, |n| {
+            read_resource(std::fs::File::open(&paths[n])?, &mut remaining)
+        })
     }
 
-    fn load_files(&mut self, names: &[&str], read: impl Fn(&str) -> Result<Vec<u8>>) -> Result<()> {
+    fn load_files(
+        &mut self,
+        names: &[&str],
+        mut read: impl FnMut(&str) -> Result<Vec<u8>>,
+    ) -> Result<()> {
         let manifest = names
             .iter()
             .copied()
             .find(|name| name.to_ascii_lowercase().ends_with(".aif"))
             .ok_or_else(|| JraError::InvalidManifest("no application manifest".into()))?;
-        let aif = AifManifest::parse(&read(manifest)?)?;
         let prefix = &manifest[..manifest.rfind(['/', '\\']).map_or(0, |i| i + 1)];
-        let siblings = names.iter().copied().filter_map(|name| {
-            let leaf = name.strip_prefix(prefix)?;
-            (!leaf.contains(['/', '\\'])).then_some((leaf, name))
-        });
-        let optional = |leaf: &str| -> Result<Vec<u8>> {
-            match siblings.clone().find(|(n, _)| n.eq_ignore_ascii_case(leaf)) {
-                Some((_, name)) => read(name),
-                None => Ok(Vec::new()),
+        let mut fs = MemoryVfs::new();
+        for name in names {
+            if let Some(rel) = name.strip_prefix(prefix) {
+                if !rel.split(['/', '\\']).any(|s| s == ".." || s.contains(':')) {
+                    fs.write(&rel.to_ascii_lowercase(), read(name)?)?;
+                }
             }
+        }
+        let manifest_name = manifest[prefix.len()..].to_ascii_lowercase();
+        let aif = AifManifest::parse(fs.bytes(&manifest_name)?)?;
+        let optional = |name: &str| {
+            if name.contains(['/', '\\', ':']) {
+                return Vec::new();
+            }
+            fs.read(&name.to_ascii_lowercase()).unwrap_or_default()
         };
-        let leaf = &manifest[prefix.len()..manifest.len() - 4];
-        let signature = optional(&format!("{leaf}.sig"))?;
-        let block = optional(aif.entry_point.as_deref().unwrap_or("game.bin"))?;
-        let program = optional("app.eda")?;
+        let leaf = &manifest_name[..manifest_name.len() - 4];
+        let signature = optional(&format!("{leaf}.sig"));
+        let block = optional(aif.entry_point.as_deref().unwrap_or("game.bin"));
+        let program = optional("app.eda");
+        self.fs = fs;
+        self.runtime = None;
+        self.frame = 0;
+        self.input = InputState::default();
         self.name = aif.name.clone();
         self.aif = Some(aif);
         self.signature = signature;
@@ -155,34 +204,39 @@ impl JraMachine {
         loader::load(&Module::parse(&data)?, body_address, shell, helper, output)
     }
 
-    /// Native instruction execution and service dispatch are still pending.
-    pub fn boot(&mut self, _instruction_limit: u64) -> Result<()> {
+    /// Execute module creation and the startup event under one shared budget.
+    pub fn boot(&mut self, instruction_limit: u64) -> Result<()> {
         if self.state != MachineState::Loaded {
             return Err(JraError::Unsupported("no application loaded".into()));
         }
-        Err(JraError::NotImplemented(
-            "ARM execution and platform service dispatch".into(),
-        ))
+        let mut screen = Screen::new(self.screen.resolution);
+        screen.take_dirty();
+        self.runtime = Some(Runtime::boot(self, &mut screen, instruction_limit)?);
+        self.frame = 0;
+        self.screen = screen;
+        self.state = MachineState::Booted;
+        Ok(())
     }
 
-    /// Renders a deterministic boot frame from verified manifest metadata.
-    /// This is honest presentation of loaded state, not application execution.
-    pub fn render_boot_frame(&mut self) {
-        let bg = 0x0010u16;
-        self.screen.clear(bg);
-        self.screen.dirty = true;
-    }
-
-    /// Advances one frame. Guest program execution is not implemented; the
-    /// frame counter and input edge state still advance deterministically.
-    pub fn run_frame(&mut self, _instruction_limit: u64) -> Result<()> {
-        if self.state != MachineState::Booted {
-            return Err(JraError::Unsupported("machine is not booted".into()));
+    pub fn run_frame(&mut self, instruction_limit: u64) -> Result<()> {
+        let rt = self
+            .runtime
+            .as_mut()
+            .ok_or_else(|| JraError::Unsupported("machine is not booted".into()))?;
+        if let Err(error) = rt.frame(&self.fs, &mut self.screen, instruction_limit) {
+            // A partially executed callback cannot be resumed as a fresh frame.
+            self.runtime = None;
+            self.state = MachineState::Loaded;
+            return Err(error);
         }
-        self.frame += 1;
-        self.pc = self.pc.wrapping_add(1);
+        self.frame = self.frame.wrapping_add(1);
         self.input.end_frame();
         Ok(())
+    }
+
+    /// Number of completed guest display updates since boot.
+    pub fn presentations(&self) -> u64 {
+        self.runtime.as_ref().map_or(0, |rt| rt.presentations)
     }
 
     pub fn frame(&self) -> u64 {
@@ -198,10 +252,16 @@ impl JraMachine {
     }
 
     pub fn save_state(&self) -> std::result::Result<Vec<u8>, String> {
+        if self.runtime.is_some() {
+            return Err("native runtime snapshots are unsupported".into());
+        }
         save_state::save(&self.snapshot())
     }
 
     pub fn load_state(&mut self, data: &[u8]) -> std::result::Result<(), String> {
+        if self.runtime.is_some() {
+            return Err("native runtime snapshots are unsupported".into());
+        }
         let s = save_state::load(data)?;
         self.frame = s.frame;
         self.pc = s.pc;
@@ -258,8 +318,7 @@ mod tests {
         assert_eq!(machine.screen.resolution, Resolution::DEFAULT);
     }
 
-    #[test]
-    fn prepares_only_matching_signed_entries() {
+    fn signed_machine(words: &[u32]) -> JraMachine {
         let mut aif = b"aif\x10\x00\x00\x00\x04\x00\x00\x00demo".to_vec();
         for word in [0x40u32, 4, 42, 0x50, 5] {
             aif.extend(word.to_le_bytes());
@@ -271,10 +330,7 @@ mod tests {
         sig.extend([0; 64]);
         sig.extend([64, 0]);
         sig.extend([0; 64]);
-        let mut encrypted: Vec<_> = [0x10ffffffu32, 0x94, 4, 1, 0, 1, 0]
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect();
+        let mut encrypted: Vec<_> = words.iter().copied().flat_map(u32::to_le_bytes).collect();
         apple_data::encrypt(42, &mut encrypted);
         let mut machine = JraMachine::new();
         machine
@@ -287,6 +343,13 @@ mod tests {
                 })
             })
             .unwrap();
+        machine
+    }
+
+    #[test]
+    fn prepares_only_matching_signed_entries() {
+        let mut machine = signed_machine(&[0x10ffffff, 0x94, 4, 1, 0, 1, 0]);
+        let encrypted = machine.block.clone();
         let entry = machine.prepare_entry(0x1000, 1, 2, 3).unwrap();
         assert_eq!(entry.bytes[8..], 0x1001u32.to_le_bytes());
         assert_eq!(machine.block, encrypted);
@@ -298,14 +361,72 @@ mod tests {
     }
 
     #[test]
-    fn boot_is_honestly_unimplemented() {
+    fn failed_boot_preserves_loaded_state() {
         let mut machine = JraMachine::new();
         machine.load_package(&sample_package()).unwrap();
-        assert!(matches!(
-            machine.boot(1_000),
-            Err(JraError::NotImplemented(_))
-        ));
+        assert!(machine.boot(1_000).is_err());
         assert_eq!(machine.state(), MachineState::Loaded);
         assert!(machine.run_frame(1).is_err());
+    }
+
+    // Module and applet vtables are relocated by the loader. The event
+    // schedules a 40 ms callback which creates a display and fills it red.
+    fn timer_app() -> JraMachine {
+        let words = [
+            0x10ffffff, 0x94, 0xc4, 4, 0, // 00: return module at +0xa0.
+            0xe28f1098, 0xe5821000, 0xe3a00000, 0xe12fff1e,
+            // 10: return applet at +0xb0 and save the shell.
+            0xe28f0098, 0xe5830000, 0xe5801004, 0xe3a00000, 0xe12fff1e,
+            // 24: tail-call SetTimer(shell,40,callback,shell).
+            0xe5900004, 0xe1a03000, 0xe3a01028, 0xe28f2008, 0xe590c000, 0xe59cc02c, 0xe12fff1c,
+            // 40: CreateInstance(shell,display,sp).
+            0xe92d401c, 0xe59f1074, 0xe1a0200d, 0xe5903000, 0xe5933008, 0xe12fff33,
+            // 58: DrawRect(display,null,0,red,fill).
+            0xe59d4000, 0xe1a00004, 0xe3a01000, 0xe3a02000, 0xe3a03cff, 0xe594c000, 0xe59cc014,
+            0xe3a01002, 0xe58d1000, 0xe3a01000, 0xe12fff3c,
+            // 84: Update(display,1) and return.
+            0xe1a00004, 0xe3a01001, 0xe594c000, 0xe59cc01c, 0xe12fff3c, 0xe8bd801c, 0,
+            // a0: objects, methods, class ID and relocation offsets.
+            0xa4, 0, 0, 0x10, 0xb4, 0, 0, 0x24, 0x01001001, 0xa0, 0xac, 0xb0, 0xbc,
+        ];
+        signed_machine(&words)
+    }
+
+    #[test]
+    fn signed_guest_boot_and_timer_present_real_pixels() {
+        let mut machine = timer_app();
+        assert!(matches!(
+            machine.boot(5),
+            Err(JraError::Budget { pc: 0x1000b0 })
+        ));
+        assert_eq!(machine.state(), MachineState::Loaded);
+        machine.boot(32).unwrap();
+        assert_eq!(machine.state(), MachineState::Booted);
+        assert!(!machine.screen.take_dirty());
+        machine.run_frame(0).unwrap();
+        assert!(!machine.screen.take_dirty());
+        machine.run_frame(100).unwrap();
+        assert!(machine.screen.take_dirty());
+        assert!(machine.screen.pixels.iter().all(|&px| px == 0xf800));
+        machine.run_frame(0).unwrap();
+        assert!(!machine.screen.take_dirty());
+        assert_eq!(machine.frame(), 3);
+    }
+
+    #[test]
+    fn callback_fault_does_not_advance_or_resume_a_partial_frame() {
+        let mut machine = timer_app();
+        machine.boot(32).unwrap();
+        machine.run_frame(0).unwrap();
+        assert!(matches!(
+            machine.run_frame(1),
+            Err(JraError::Budget { pc: 0x1000e0 })
+        ));
+        assert_eq!(machine.frame(), 1);
+        assert_eq!(machine.state(), MachineState::Loaded);
+        assert!(machine.run_frame(100).is_err());
+        machine.boot(32).unwrap();
+        assert_eq!(machine.frame(), 0);
+        assert_eq!(machine.presentations(), 0);
     }
 }

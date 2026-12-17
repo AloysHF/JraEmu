@@ -49,10 +49,14 @@ impl MemoryVfs {
     }
 
     pub fn read(&self, guest_path: &str) -> Result<Vec<u8>> {
+        Ok(self.bytes(guest_path)?.to_vec())
+    }
+
+    pub(crate) fn bytes(&self, guest_path: &str) -> Result<&[u8]> {
         let rel = normalize(guest_path)?;
         self.files
             .get(&rel)
-            .cloned()
+            .map(Vec::as_slice)
             .ok_or_else(|| JraError::Unsupported(format!("guest file not found: {guest_path}")))
     }
 

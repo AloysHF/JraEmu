@@ -17,9 +17,9 @@ MTK (MediaTek) feature phones. Applications are distributed as `.jra` ZIP
 packages and installed into a `c:\apple\` directory on the device; this
 project aims to run them on desktop, RetroArch, and in the browser.
 
-> **Experimental (0.1.0)**. The core decrypts application entries, decodes
-> secondary programs and prepares relocated ARM images for inspection.
-> Guest CPU execution and platform services are still pending. See
+> **Experimental (0.1.0)**. The pure Rust ARM/Thumb interpreter boots
+> `abook` through its native bootstrap and renders a 240×320 menu.
+> Key delivery and gameplay remain unverified. See
 > [File formats](docs/Jra-File-Formats.md) and
 > [Game compatibility](docs/Game-Compatibility.md).
 
@@ -33,10 +33,11 @@ signature: `JRASTAT`.
 - `.sig` metadata and application IDs, apple_data encryption and decryption
 - `app.eda` XOR decoding, native ARM image parsing and relocation
 - FA1CE101 bundle checksums and member decoding
-- Standard PNG asset decoding; RGB565 framebuffer and XRGB8888 presentation
+- Bounded ARM/Thumb execution, guest heap, shell calls and timer callbacks
+- PNG memory bitmaps, clipped drawing, Unicode text and RGB565 presentation
 - AEDL resource container, monochrome bitmap font, and `apg/` chunk recognizers
-- Feature-phone keypad input (D-pad, digits, soft keys) with virtual keypad
-- Sandboxed guest filesystem and persistence with versioned, checksummed saves
+- Keypad state tracking in the core
+- Read-only guest filesystem backed by an in-memory resource snapshot
 - Headless execution harness and deterministic inspection tools
 - Standalone desktop frontend (minifb), libretro core (RetroArch), and
   EmulatorJS (browser) builds
@@ -52,17 +53,22 @@ cargo run --release -p jraemu -- path/to/app.jra
 jraemu path/to/app --scale 2 --virtual-keypad
 ```
 
-Headless inspection and screenshots:
+Inspect metadata or capture a guest frame using the standalone frontend or tools.
 
 ```bash
 jraemu path/to/app.jra --info
 jraemu path/to/app.jra --headless --frames 120 --screenshot shot.png
+cargo run -p jraemu-tools --bin jra_headless -- path/to/abook --frames 60 --instruction-limit 5000000 -S menu.png
 ```
+
+The screenshot requires a successful guest display update. Unsupported calls,
+instructions and exhausted budgets stop execution with an error. The engine
+uses `image` for PNG decoding and `unifont` for substitute bitmap glyphs.
 
 ### RetroArch
 
 Build the libretro core and place it in RetroArch's `cores/` directory (see
-[RetroArch Core](docs/RetroArch-Core.md)). The install path is taken from
+[RetroArch Core](docs/RetroArch-Core.md)). This frontend currently loads package metadata only. The install path is taken from
 `RETRO_ARCH_HOME`; it is never hardcoded.
 
 ### Browser (EmulatorJS)
@@ -86,7 +92,7 @@ cargo build -p jraemu-libretro --target wasm32-unknown-emscripten --profile wasm
 crates/
 ├── jraemu-core/         # Platform-independent emulator engine (library)
 │   ├── format/          # .jra ZIP, .aif TLV, .sig, AEDL/font/apg recognizers
-│   ├── machine/         # framebuffer, input, guest VFS, ARM image loader
+│   ├── machine/         # ARM/Thumb CPU, memory, services, display, input and VFS
 │   └── emulator.rs      # JraMachine: headless-drivable machine
 ├── jraemu/              # Standalone desktop frontend (binary: jraemu)
 ├── jraemu-tools/        # jra_info / jra_extract / jra_headless binaries
