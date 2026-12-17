@@ -23,7 +23,7 @@ anyhow = "1"              # Error handling (ergonomic Result types)
 thiserror = "2"           # Error handling (custom error enums)
 log = "0.4"               # Logging facade
 serde = { version = "1", features = ["derive"] }  # Save-state serialization
-bincode = "1"             # Compact save-state binary encoding
+bincode = "3"             # Compact save-state binary encoding
 lz4_flex = "0.14"         # Save-state payload compression
 crc32fast = "1"           # Save-state integrity and content checksums
 md5 = "0.8"              # Legacy apple_data key schedule
