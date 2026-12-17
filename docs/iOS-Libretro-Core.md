@@ -1,14 +1,117 @@
 # iOS Libretro Core
 
-Build for device (`aarch64-apple-ios`) and simulator
-(`x86_64-apple-ios` / `aarch64-apple-ios-sim`), then combine with `lipo`:
+JraEmu can be built as a libretro core for RetroArch on iPhone and iPad.
+
+> **Note**: iOS support is experimental. The core loads `.jra` package
+> metadata and presents a frame, but the native runtime is not yet booted from
+> libretro; see [Game Compatibility](Game-Compatibility.md).
+>
+> iOS does not currently support downloading cores via RetroArch's Online
+> Updater. You need to manually inject the core into the RetroArch IPA.
+
+## Install in RetroArch on iOS
+
+### Prerequisites
+
+- iPhone or iPad (arm64, iOS 15+)
+- RetroArch 1.17.0 IPA
+  ([official download](https://buildbot.libretro.com/stable/1.17.0/apple/ios-arm64/RetroArch.ipa))
+- `jraemu_libretro_ios.dylib` from the
+  [Releases](https://github.com/AloysHF/JraEmu/releases) page (when available),
+  or built locally (see below)
+- A file manager and IPA signing app (e.g. ESign, SideStore, or AltStore)
+
+### Step 1: Rename IPA to ZIP and extract
+
+1. Rename the downloaded `RetroArch.ipa` to `RetroArch.zip`
+2. Extract the ZIP file to get the `Payload/` folder
+3. Navigate into `Payload/RetroArch.app/`
+
+### Step 2: Inject the core binary
+
+Copy `jraemu_libretro_ios.dylib` into `Payload/RetroArch.app/modules/`
+
+### Step 3: Inject the core metadata
+
+1. Locate `assets.zip` inside `RetroArch.app/`
+2. Extract `assets.zip` and navigate into the extracted `assets/` directory
+3. Copy `jraemu_libretro.info` into `assets/info/`
+4. Recompress the entire `assets/` directory, making sure the output is named
+   `assets.zip`
+5. Move the new `assets.zip` back into `RetroArch.app/`, replacing the original
+
+### Step 4: Re-sign the IPA
+
+This is the most critical step on iOS. The modified IPA must be re-signed
+before it can be installed.
+
+**Using ESign on an iOS device:**
+
+1. Install [ESign](https://www.e-sign.cn/) (or another signing tool)
+2. Repackage the modified folder into an `.ipa` file
+3. Import the IPA into ESign
+4. Select "Sign" → choose your certificate (personal or developer)
+5. Install after signing completes
+
+**Using SideStore or AltStore on Mac/PC:**
+
+1. Install SideStore or AltStore on your iOS device
+2. Install the modified IPA through SideStore/AltStore
+
+### Step 5: Run Online Updater and restart
+
+1. Open RetroArch
+2. Go to **Main Menu → Online Updater**
+3. Run the following updates:
+   - Update Core Info Files
+   - Update Assets
+   - Update Controller Profiles
+   - Update Databases
+   - Update Overlays
+4. Restart RetroArch
+
+The JraEmu core should now appear in the core list automatically.
+
+### Troubleshooting
+
+#### Core does not appear in RetroArch
+
+- Make sure you are using RetroArch **1.17.0** (newer versions have a different
+  folder structure)
+- Verify `jraemu_libretro_ios.dylib` is in the `modules/` directory
+- Verify `jraemu_libretro.info` is in `assets/info/` (inside `assets.zip`)
+- Ensure the IPA was correctly re-signed
+
+#### IPA installation fails
+
+- iOS does not allow installing unsigned IPA files directly
+- You must re-sign using ESign, SideStore, or AltStore
+
+## Building the iOS core locally
+
+Building for iOS requires [Rust](https://www.rust-lang.org/tools/install)
+(stable) on macOS, with iOS targets added:
+
+```bash
+rustup target add aarch64-apple-ios x86_64-apple-ios aarch64-apple-ios-sim
+```
+
+Build for real devices (arm64 + x86_64 universal library):
 
 ```bash
 cargo build -p jraemu-libretro --release --target aarch64-apple-ios
-cargo build -p jraemu-libretro --release --target aarch64-apple-ios-sim
-lipo -create -output jraemu_libretro_ios.dylib <device> <simulator>
+cargo build -p jraemu-libretro --release --target x86_64-apple-ios
+lipo -create \
+  target/aarch64-apple-ios/release/libjraemu.dylib \
+  target/x86_64-apple-ios/release/libjraemu.dylib \
+  -output jraemu_libretro_ios.dylib
 ```
 
-Inject the resulting dylib into RetroArch for iOS as described by the
-RetroArch documentation. Simulator builds are shipped in a separate
-`simulator/` directory.
+Build for the simulator (Apple Silicon Mac):
+
+```bash
+cargo build -p jraemu-libretro --release --target aarch64-apple-ios-sim
+```
+
+The CI workflow packages the device dylib and `simulator/jraemu_libretro_ios.dylib`
+together in `jraemu-ios-libretro.tar.gz`.

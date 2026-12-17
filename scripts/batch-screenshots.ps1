@@ -1,33 +1,297 @@
-# Batch-render screenshots for the JRA compatibility corpus.
+<#
+.SYNOPSIS
+    Capture screenshots for JRA apple application packages (.jra and installed
+    apple/<app> directories).
+
+.DESCRIPTION
+    Runs the jraemu headless harness for every application found under the
+    selected game directory. PNG screenshots are written to
+    tmp/work/batch-screenshots by default. When no binary is supplied, the
+    latest release harness is built before capture.
+
+.PARAMETER Frames
+    Number of frames to run before capturing. Default: 200. Selected
+    applications use capture-specific frame counts.
+
+.PARAMETER Binary
+    Path to the jra_headless executable. Default: the release build output.
+
+.PARAMETER GameDirectory
+    Directory searched recursively for .jra packages and directories that
+    contain an .aif manifest.
+
+.PARAMETER OutputDirectory
+    Directory where PNG screenshots are written.
+
+.PARAMETER InstructionLimit
+    Shared instruction budget for boot and a fresh budget per frame.
+
+.PARAMETER ReportPath
+    Optional JSON report with a row for every application and its capture
+    result.
+
+.PARAMETER Press
+    Repeatable frame:key schedule applied to packages without their own
+    recipe, for example 40:lsk,200:ok. Use an empty per-title recipe Press
+    array to capture that title without presses.
+#>
+
 param(
-    [Parameter(Mandatory = $true)][string]$GameDirectory,
-    [string]$OutputDirectory = "docs/images",
-    [int]$Frames = 90,
-    [string]$Binary = "target/release/jraemu.exe"
+    [ValidateRange(0, [int]::MaxValue)]
+    [int]$Frames = 200,
+    [string]$Binary = "",
+    [Parameter(Mandatory)]
+    [string]$GameDirectory,
+    [string]$OutputDirectory = "",
+    [string[]]$Press = @(),
+    [long]$InstructionLimit = 5000000,
+    [string]$ReportPath = ""
 )
 
-if (-not (Test-Path $Binary)) {
-    Write-Host "Building $Binary ..."
-    cargo build --release -p jraemu --bin jraemu
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+
+if (-not $OutputDirectory) {
+    $OutputDirectory = Join-Path $repoRoot "tmp/work/batch-screenshots"
+}
+if (-not (Test-Path -LiteralPath $GameDirectory -PathType Container)) {
+    Write-Error "Game directory not found: $GameDirectory"
+    exit 1
 }
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
-$games = Get-ChildItem -LiteralPath $GameDirectory -Recurse -File |
-    Where-Object { $_.Extension -ieq ".jra" } |
-    Sort-Object FullName
+if (-not $Binary) {
+    $Binary = Join-Path $repoRoot "target\release\jra_headless.exe"
+    if ($env:OS -ne "Windows_NT") {
+        $Binary = Join-Path $repoRoot "target/release/jra_headless"
+    }
 
-$pass = 0; $fail = 0
-foreach ($game in $games) {
-    $title = [System.IO.Path]::GetFileNameWithoutExtension($game.Name)
-    $out = Join-Path $OutputDirectory "$title.png"
-    & $Binary $game.FullName --headless --frames $Frames --screenshot $out 2>$null | Out-Null
-    if (Test-Path $out) {
-        $pass++
-        Write-Host "OK   $title"
-    } else {
-        $fail++
-        Write-Host "FAIL $title"
+    Write-Host "Building the latest release harness..." -ForegroundColor Yellow
+    try {
+        Push-Location $repoRoot
+        cargo build --release -p jraemu-tools --bin jra_headless
+        if ($LASTEXITCODE -ne 0) {
+            throw "Release build failed with exit code $LASTEXITCODE."
+        }
+    } finally {
+        Pop-Location
     }
 }
-Write-Host "Done: $pass rendered, $fail failed"
+
+if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
+    Write-Error "jra_headless binary not found: $Binary"
+    exit 1
+}
+
+# Per-title bring-up recipes: the scripted key presses (frame:key) needed to
+# reach a representative screen. Keys: up, down, left, right, ok, lsk, rsk,
+# 0-9, star, pound. Titles not listed use the default frame count and the
+# global -Press schedule. Update this table after verifying a new recipe in
+# docs/Game-Compatibility.md.
+$recipes = @{
+    "abook"       = @{ Frames = 60;  Press = @(); Output = "abook" }
+    "ddz_240320"  = @{ Frames = 120; Press = @("40:lsk"); Output = "ddz_240320" }
+    "zwjs_240320" = @{ Frames = 300; Press = @("40:ok"); Output = "zwjs_240320" }
+    "fish_240320" = @{ Frames = 120; Press = @(); Output = "fish_240320" }
+    "bsfb_240320" = @{ Frames = 240; Press = @(); Output = "bsfb_240320" }
+    "cs_240320"   = @{ Frames = 240; Press = @(); Output = "cs_240320" }
+    "race_240320" = @{ Frames = 900; Press = @("100:rsk"); Output = "race_240320" }
+}
+
+# Collect .jra packages and installed application directories (a directory
+# holding a top-level .aif manifest).
+$applications = [System.Collections.Generic.List[object]]::new()
+$seenDirectories = [System.Collections.Generic.HashSet[string]]::new(
+    [System.StringComparer]::OrdinalIgnoreCase
+)
+
+$packages = @(Get-ChildItem -LiteralPath $GameDirectory -Recurse -File -Filter "*.jra" |
+    Sort-Object FullName)
+foreach ($package in $packages) {
+    $applications.Add([pscustomobject]@{
+        Name = [System.IO.Path]::GetFileNameWithoutExtension($package.Name)
+        Path = $package.FullName
+        Kind = "package"
+    })
+}
+
+$manifests = @(Get-ChildItem -LiteralPath $GameDirectory -Recurse -File -Filter "*.aif" |
+    Sort-Object FullName)
+foreach ($manifest in $manifests) {
+    $directory = $manifest.Directory.FullName
+    if (-not $seenDirectories.Add($directory)) {
+        continue
+    }
+    # Skip directories already represented by a .jra package of the same name.
+    $baseName = [System.IO.Path]::GetFileNameWithoutExtension($manifest.Name)
+    if (-not $baseName) {
+        $baseName = $manifest.Directory.Name
+    }
+    $applications.Add([pscustomobject]@{
+        Name = $baseName
+        Path = $directory
+        Kind = "directory"
+    })
+}
+
+$applications = @($applications | Sort-Object Name, Path)
+
+if ($applications.Count -eq 0) {
+    Write-Warning "No .jra packages or .aif applications found under $GameDirectory"
+    exit 0
+}
+
+function Get-SafeBaseName {
+    param(
+        [Parameter(Mandatory)]
+        [string]$BaseName
+    )
+
+    $safeName = $BaseName -replace '[<>:"/\\|?*\x00-\x1F]', '_'
+    $safeName = $safeName.Trim().TrimEnd('.')
+    if (-not $safeName) {
+        return "unnamed"
+    }
+    return $safeName
+}
+
+Write-Host "Using binary: $Binary"
+Write-Host "Game dir:     $GameDirectory"
+Write-Host "Output dir:   $OutputDirectory"
+Write-Host "Frames:       $Frames"
+Write-Host "Apps:         $($applications.Count)"
+Write-Host ""
+
+$success = 0
+$warned = 0
+$failed = 0
+$usedNames = [System.Collections.Generic.HashSet[string]]::new(
+    [System.StringComparer]::OrdinalIgnoreCase
+)
+$captureResults = [System.Collections.Generic.List[object]]::new()
+$corpusRoot = (Resolve-Path -LiteralPath $GameDirectory).Path.TrimEnd([char[]]"\/")
+
+foreach ($application in $applications) {
+    $baseName = $application.Name
+    $recipe = if ($recipes.ContainsKey($baseName)) { $recipes[$baseName] } else { @{} }
+    $captureFrames = if ($recipe.ContainsKey("Frames")) { $recipe["Frames"] } else { $Frames }
+    $capturePress = if ($recipe.ContainsKey("Press")) {
+        $recipe["Press"]
+    } else {
+        $Press
+    }
+    $frameLabel = if ($captureFrames -eq 1) { "1 frame" } else { "$captureFrames frames" }
+
+    $outputName = if ($recipe.ContainsKey("Output")) { $recipe["Output"] } else { $baseName }
+    $safeName = Get-SafeBaseName $outputName
+    $imageName = "$safeName.png"
+    $outPath = Join-Path $OutputDirectory $imageName
+    $duplicate = 2
+    while (-not $usedNames.Add($outPath)) {
+        $imageName = "$safeName-$duplicate.png"
+        $outPath = Join-Path $OutputDirectory $imageName
+        $duplicate++
+    }
+    Write-Host -NoNewline "  $baseName ($frameLabel) ... "
+
+    # The harness overwrites the PNG in place. Record the start time so a
+    # stale file cannot be reported as the current result.
+    $captureStarted = Get-Date
+
+    $status = "Fail"
+    $detail = "Execution failed"
+    $displayUpdates = $null
+    $exitCode = -1
+    $pressList = @($capturePress)
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $captureArgs = @($application.Path,
+            "--frames", $captureFrames,
+            "--instruction-limit", $InstructionLimit,
+            "--screenshot", $outPath)
+        foreach ($pressSpec in $pressList) {
+            $captureArgs += @("--press", $pressSpec)
+        }
+        $output = & $Binary @captureArgs 2>&1
+        $exitCode = $LASTEXITCODE
+        $diagnostics = ($output | Out-String) -replace '\x1B\[[0-?]*[ -/]*[@-~]', ''
+        if ($diagnostics -match 'ran (\d+) frames, (\d+) display updates') {
+            $displayUpdates = [int]$Matches[2]
+        }
+
+        $captureSucceeded = $false
+        if ($exitCode -eq 0 -and (Test-Path -LiteralPath $outPath -PathType Leaf)) {
+            $file = Get-Item -LiteralPath $outPath
+            if ($file.LastWriteTime -ge $captureStarted.AddSeconds(-1) -and $file.Length -gt 0) {
+                $captureSucceeded = $true
+            }
+        }
+
+        if ($captureSucceeded) {
+            $status = "Pass"
+            $detail = "Captured $($file.Length) bytes"
+            $success++
+            Write-Host "ok ($($file.Length) bytes, updates=$displayUpdates)" -ForegroundColor Green
+        } else {
+            $diagnosticLines = @($diagnostics -split '\r?\n' |
+                ForEach-Object { $_.Trim() } |
+                Where-Object { $_ })
+            if ($diagnosticLines.Count -gt 0) {
+                $detail = $diagnosticLines[$diagnosticLines.Count - 1]
+                $detail = $detail -replace '^\d+:\s*', ''
+                $detail = $detail -replace '^Error:\s*', ''
+            }
+            if ($exitCode -eq 0) {
+                $status = "Warn"
+                $warned++
+                Write-Host "warn ($detail)" -ForegroundColor Yellow
+            } else {
+                $failed++
+                Write-Host "fail ($detail)" -ForegroundColor Red
+            }
+        }
+    } catch {
+        $detail = $_.Exception.Message
+        $failed++
+        Write-Host "fail ($detail)" -ForegroundColor Red
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+
+    $captureResults.Add([pscustomobject]@{
+        name = $baseName
+        kind = $application.Kind
+        path = $application.Path
+        frames = $captureFrames
+        instruction_limit = $InstructionLimit
+        presses = @($pressList)
+        exit_code = $exitCode
+        display_updates = $displayUpdates
+        status = $status
+        detail = $detail
+        screenshot = $outPath
+    })
+}
+
+Write-Host ""
+Write-Host "Done: $success rendered, $warned warnings, $failed failed"
+
+if ($ReportPath) {
+    $reportDirectory = Split-Path -Parent $ReportPath
+    if ($reportDirectory) {
+        New-Item -ItemType Directory -Force -Path $reportDirectory | Out-Null
+    }
+    [pscustomobject]@{
+        generated_at = (Get-Date).ToUniversalTime().ToString("o")
+        game_directory = $corpusRoot
+        output_directory = $OutputDirectory
+        results = $captureResults
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-Host "Report: $ReportPath"
+}
+
+if ($failed -gt 0) {
+    exit 1
+}

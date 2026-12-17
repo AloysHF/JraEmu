@@ -1,62 +1,120 @@
 # Standalone Emulator
 
-## Supported Platforms
+The `jraemu` binary is the standalone desktop frontend. By default it opens a
+window and presents the guest framebuffer at the platform frame rate (30 fps).
+Headless modes and the dedicated tools provide deterministic inspection and
+capture.
 
-Windows, Linux, and macOS (x86_64 and aarch64).
-
-## Build
+## Building
 
 ```bash
 cargo build --release -p jraemu --bin jraemu
 ```
 
-## Usage
+The frontend needs a Rust stable toolchain plus the desktop libraries required
+by `minifb` (X11/ALSA development packages on Linux).
+
+## Interactive window
 
 ```bash
-jraemu path/to/game.jra
-jraemu path/to/apple/abook --scale 2 --virtual-keypad
-jraemu path/to/game.jra --screen 240x400
+jraemu path/to/app.jra
+jraemu path/to/apple/abook --scale 2 --screen 240x320
 ```
+
+The presented RGB565 framebuffer is scaled by `--scale` (integer, default 1).
+The default panel is 240×320; `--screen WIDTHxHEIGHT` overrides it. Press
+**Escape** or close the window to exit. If the guest halts on an unsupported
+instruction or service call, the command exits with that error.
+
+> **Current limitation.** The window loop presents frames only. Host keyboard
+> input and `--virtual-keypad` are not wired yet; use `jra_headless` with
+> `--press` schedules for deterministic interaction.
+
+### Planned keyboard mapping
+
+| Host key | Guest key |
+|---|---|
+| Arrow keys | D-pad |
+| Enter | OK / confirm |
+| Z / X | Left / right soft keys |
+| 0–9 | Number keys |
+| `*`, `#` | Star / pound (scripted name: `star`, `pound`) |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `--scale N` | Integer window scale factor |
-| `--virtual-keypad` | Reserved for the on-screen keypad |
-| `--screen WxH` | Override the detected screen resolution |
-| `--info` | Print package information and exit |
+| `--scale N` | Integer window scale factor (default 1) |
+| `--screen WxH` | Override the panel resolution (default 240×320) |
+| `--virtual-keypad` | Reserved for the on-screen keypad dock; not wired yet |
+| `--info` | Print package metadata and exit |
 | `--headless` | Run without a window |
 | `--frames N` | Frames to run in headless mode (default 60) |
 | `-S, --screenshot PATH` | Write a PNG screenshot in headless mode |
 
-## Headless Capture
+## Package inspection
 
 ```bash
-jraemu path/to/game.jra --headless --frames 120 --screenshot shot.png
+jraemu path/to/app.jra --info
+jra_info path/to/app.jra
 ```
 
-## Planned controls
+`--info` prints the loaded application name, `.aif` summary, screen geometry
+and the sizes of the `app.eda` program and encrypted entry block. `jra_info`
+prints the same metadata from the tools crate; `jra_extract` unpacks a
+`.jra` package into a directory.
 
-| Action | Key |
+## Headless runs
+
+```bash
+# Run without a window and capture the presented frame
+jraemu path/to/app.jra --headless --frames 120 --screenshot shot.png
+```
+
+Screenshots require at least one guest display update; a blank startup is an
+error rather than an empty image. The standalone frontend uses a budget of
+5,000,000 steps for boot and another 5,000,000 per frame.
+
+For custom budgets and scripted input, use the dedicated harness:
+
+```bash
+cargo run --release -p jraemu-tools --bin jra_headless -- \
+  path/to/apple/ddz_240320 --frames 120 --instruction-limit 5000000 \
+  --press 40:lsk -S ddz.png
+```
+
+### `jra_headless` options
+
+| Option | Description |
 |---|---|
-| D-pad | Arrow keys |
-| OK / Select | Enter |
-| Left / Right soft key | Z / X |
-| Digits | 0–9 |
-| `*`, `#` | `*`, `#` |
-| Exit | Escape |
+| `--frames N` | Number of frames to run (default 60) |
+| `--instruction-limit N` | Shared budget for boot, then a fresh budget per frame (default 5,000,000) |
+| `-S, --screenshot PATH` | Write a PNG screenshot of the presented frame |
+| `--press FRAME:KEY` | Press a key at `FRAME`, released on the next frame; repeatable |
 
-Escape closes the desktop window. Guest key delivery and the virtual keypad
-are pending. The frontend runs the native startup path and uses a budget
-of 5,000,000 steps for boot and another 5,000,000 per frame. Both headless
-frontends report failures and require a guest display update for screenshots.
+`--press` keys: `up`, `down`, `left`, `right`, `ok` (also `enter`), `lsk`,
+`rsk`, `0`-`9`, `star` (or `*`) and `pound` (or `#`).
 
-Use the dedicated tool for a custom budget or a startup-only capture.
+## Key mapping
 
-```bash
-cargo run -p jraemu-tools --bin jra_headless -- path/to/app --frames 0 --instruction-limit 5000000 -S startup.png
-```
+| Guest key | Meaning |
+|---|---|
+| `up` / `down` / `left` / `right` | Directional pad |
+| `ok` | Center OK / Enter key |
+| `lsk` / `rsk` | Left / right soft keys |
+| `0`-`9` | Numeric keypad |
+| `star` / `pound` | `*` and `#` keys |
+
+## Batch captures
+
+To capture a whole corpus, run `scripts/batch-screenshots.ps1
+-GameDirectory <dir>`; it builds `jra_headless` when `-Binary` is omitted.
+Captures go to `tmp/work/batch-screenshots` by default. Set `-OutputDirectory`
+to choose another directory and `-ReportPath` to write a JSON report with the
+capture, input schedule, pixel counts, halt reason and upload timestamp. Use
+`-Press` to supply a default key schedule for titles without a recipe.
+
+## Logging
 
 Set `RUST_LOG=jraemu_core::machine::runtime=debug` to trace service calls.
-Append `,jraemu_core::cpu=trace` for an instruction and register trace.
+Append `,jraemu_core::machine::cpu=trace` for an instruction and register trace.

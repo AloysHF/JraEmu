@@ -1,25 +1,308 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JraEmu — MTK apple/JRA emulator</title>
-<link rel="stylesheet" href="css/style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JraEmu — MTK apple/JRA 功能机应用模拟器</title>
+  <meta name="description" content="用 Rust 编写的 MTK apple/JRA 功能机应用模拟器：解析 .jra 包、纯 Rust ARM/Thumb 解释器与平台服务桥，提供确定性无头截图、桌面前端、libretro 核心与 EmulatorJS 构建管线。">
+  <meta name="theme-color" content="#eef3ff">
+  <link rel="icon" type="image/png" href="res/logo.png">
+  <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<header>
-<img src="../res/logo-banner.png" alt="JraEmu" width="480">
-<h1>JraEmu</h1>
-<p>A Rust emulator for the MTK apple/JRA feature-phone application platform.</p>
-<p><a href="play.html">Play in the browser</a> · <a href="https://github.com/AloysHF/JraEmu">Source</a></p>
-</header>
-<main>
-<section>
-<h2>Game gallery</h2>
-<p id="status">Compatibility captures will appear here as games are verified.</p>
-<div id="gallery"></div>
-</section>
-</main>
-<script src="js/main.js"></script>
+
+  <!-- ====== NAV ====== -->
+  <nav id="navbar">
+    <div class="nav-inner">
+      <a href="#top" class="nav-brand">
+        <img src="res/logo-banner.png" alt="JraEmu" height="32">
+      </a>
+      <div class="nav-links">
+        <a href="#about" data-i18n="nav.about">平台简介</a>
+        <a href="#features" data-i18n="nav.features">核心特性</a>
+        <a href="#gallery" data-i18n="nav.gallery">画面画廊</a>
+        <a href="#architecture" data-i18n="nav.arch">技术架构</a>
+        <a href="#quickstart" data-i18n="nav.quickstart">快速开始</a>
+        <a href="play.html" class="nav-play" data-i18n="nav.play">在线试玩</a>
+        <button id="lang-toggle" class="lang-toggle" type="button" aria-label="Switch language">EN</button>
+        <a class="nav-github" href="https://github.com/AloysHF/JraEmu" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+      <button class="nav-burger" type="button" aria-label="Toggle menu"><span></span><span></span><span></span></button>
+    </div>
+  </nav>
+
+  <!-- ====== HERO ====== -->
+  <section id="top" class="hero">
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="led"></span> MTK APPLE / JRA · RUST · 0.1.0</p>
+        <h1 data-i18n="hero.title">让 MTK 功能机里的<br><span class="accent">JRA 应用重新点亮</span></h1>
+        <p class="lead" data-i18n="hero.lead">
+          JraEmu 用 Rust 解开 <code>.jra</code> 包、<code>.aif</code> 清单、<code>apple_data</code> 加密入口与
+          <code>app.eda</code> 模块，在纯 Rust ARMv5/Thumb 解释器里执行真实客机代码，并桥接
+          <code>IShell</code>、<code>IFile</code>、<code>IDisplay</code> 等平台服务。
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-play" href="play.html" data-i18n="hero.play">▶ 在线试玩（实验性）</a>
+          <a class="btn btn-primary" href="https://github.com/AloysHF/JraEmu/releases/latest" target="_blank" rel="noopener" data-i18n="hero.download">下载 Release</a>
+          <a class="btn btn-secondary" href="https://github.com/AloysHF/JraEmu" target="_blank" rel="noopener" data-i18n="hero.source">查看源码 ↗</a>
+        </div>
+        <div class="hero-badges">
+          <img src="https://img.shields.io/github/v/release/AloysHF/JraEmu?style=for-the-badge" alt="Release">
+          <img src="https://img.shields.io/badge/license-BSD%203--Clause-blue?style=for-the-badge" alt="License">
+          <img src="https://img.shields.io/github/downloads/AloysHF/JraEmu/total?style=for-the-badge&label=downloads" alt="Downloads">
+          <img src="https://img.shields.io/github/actions/workflow/status/AloysHF/JraEmu/ci.yml?style=for-the-badge&label=CI" alt="CI">
+        </div>
+      </div>
+      <div class="hero-panel">
+        <div class="panel-head">
+          <span class="panel-squares" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span data-i18n="hero.panel">CAPTURE · 240×320 RGB565</span>
+        </div>
+        <div class="panel-screen">
+          <img id="hero-shot" src="docs/images/zwjs_gameplay.png" alt="JraEmu running a JRA application" loading="lazy">
+        </div>
+        <div class="panel-foot">
+          <span>zwjs_240320</span>
+          <span class="panel-status"><span class="led"></span> RUNNING</span>
+        </div>
+        <div class="panel-keys" aria-hidden="true">
+          <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span>
+          <span>7</span><span>8</span><span>9</span><span>*</span><span>0</span><span>#</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== ABOUT ====== -->
+  <section id="about" class="section section-alt">
+    <div class="container">
+      <h2 class="section-title" data-i18n="about.title">什么是 apple / JRA？</h2>
+      <p class="section-sub" data-i18n="about.sub">2010–2012 年 MTK 功能机上的原生应用平台</p>
+      <div class="about-grid">
+        <p class="about-text" data-i18n="about.p1">
+          apple/JRA 是联发科功能机上的一套应用运行时：应用以 <strong>.jra</strong> ZIP 包分发，
+          安装到机身 <code>c:\apple\</code> 目录，包内包含 <code>.aif</code> 清单、<code>.sig</code>
+          签名元数据、加密的 ARM/Thumb 原生入口，以及常见的二阶段 <code>app.eda</code> 模块。资源以
+          PNG、<code>AEDL</code> 容器、<code>ansic.bin</code> 点阵字体和 <code>apg/</code> 分块保存。
+          它不是 Java ME：项目按实测格式解析容器，并用纯 Rust 解释执行真实客机代码。
+        </p>
+        <div class="about-flow">
+          <div class="flow-node"><span>01</span><b data-i18n="about.node1">.jra 包</b><small data-i18n="about.node1sub">ZIP · .aif · .sig</small></div>
+          <div class="flow-arrow">→</div>
+          <div class="flow-node"><span>02</span><b data-i18n="about.node2">原生模块</b><small data-i18n="about.node2sub">apple_data · app.eda</small></div>
+          <div class="flow-arrow">→</div>
+          <div class="flow-node highlight"><span>03</span><b>JraEmu</b><small data-i18n="about.emuSub">Rust 解释器 + 服务桥</small></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== STATS ====== -->
+  <section id="stats" class="section">
+    <div class="container stats-grid">
+      <div class="stat">
+        <div class="stat-num" data-count="63">0</div>
+        <div class="stat-label" data-i18n="stats.manifests">已解析清单</div>
+        <div class="stat-sub" data-i18n="stats.manifestsSub">逐包格式回归 · 51 packed / 12 embedded</div>
+      </div>
+      <div class="stat">
+        <div class="stat-num" data-count="62">0</div>
+        <div class="stat-label" data-i18n="stats.edas">已解码 app.eda</div>
+        <div class="stat-sub" data-i18n="stats.edasSub">XOR 解码与模块解析验证</div>
+      </div>
+      <div class="stat">
+        <div class="stat-num" data-count="9">0</div>
+        <div class="stat-label" data-i18n="stats.captures">已验证画面</div>
+        <div class="stat-sub" data-i18n="stats.capturesSub">docs/images 确定性截图</div>
+      </div>
+      <div class="stat">
+        <div class="stat-num" data-count="3">0</div>
+        <div class="stat-label" data-i18n="stats.frontends">运行前端</div>
+        <div class="stat-sub" data-i18n="stats.frontendsSub">桌面 · RetroArch · 浏览器</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== PLAY ONLINE ====== -->
+  <section id="play" class="section section-alt">
+    <div class="container">
+      <div class="play-cta">
+        <div class="play-cta-cover">
+          <img src="docs/images/fish_240320.png" alt="JraEmu capture of fish_240320" loading="lazy">
+        </div>
+        <div class="play-cta-body">
+          <span class="play-cta-badge" data-i18n="play.badge">无需安装 · 浏览器本地加载</span>
+          <h2 data-i18n="play.title">在线试玩 .jra 应用</h2>
+          <p data-i18n="play.desc">选择本机的 .jra 文件，由 EmulatorJS 与 JraEmu 的 WebAssembly 构建在浏览器中加载。文件通过 blob URL 读取，不会上传。当前浏览器核心仍处于接入阶段，完整运行请使用桌面版或无头工具。</p>
+          <a class="btn btn-play" href="play.html" data-i18n="play.button">▶ 打开播放器</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== FEATURES ====== -->
+  <section id="features" class="section">
+    <div class="container">
+      <h2 class="section-title" data-i18n="features.title">核心特性</h2>
+      <p class="section-sub" data-i18n="features.sub">解包、解密、执行真实 ARM/Thumb 代码，并用脚本按键复现画面</p>
+      <div class="features-grid">
+        <article class="feature-card">
+          <div class="feature-icon">[PKG]</div>
+          <h3 data-i18n="features.loader">容器与加密解码</h3>
+          <p data-i18n="features.loaderDesc">读取 .jra ZIP、apple/ 目录与 .aif TLV 清单；校验 .sig 应用 ID，解密 apple_data 入口，XOR 解码 app.eda 并完成 ARM 重定位。</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">[CPU]</div>
+          <h3 data-i18n="features.cpu">纯 Rust ARMv5 / Thumb 解释器</h3>
+          <p data-i18n="features.cpuDesc">用户态 ARM 与经典 Thumb 指令、条件标志、块传输、interworking 分支；未实现编码返回带 PC 与操作码的类型化停机。</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">[HLE]</div>
+          <h3 data-i18n="features.hle">平台服务桥</h3>
+          <p data-i18n="features.hleDesc">IShell / IFile / IDisplay / IBitmap / INetMgr / ITapi / IGraphics / IMedia / IThread 服务表、helper 与 OS 包装、30 Hz 定时器回调。</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">[LCD]</div>
+          <h3 data-i18n="features.display">RGB565 显示与资源</h3>
+          <p data-i18n="features.displayDesc">PNG 资源解码为客机位图、裁剪、二值透明、拷贝/矩形/直线绘制与 UCS-2 文本（unifont 替代字形），240×320 主面板与 240×400 / 176×220 变体。</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">[KEY]</div>
+          <h3 data-i18n="features.input">按键输入与事件</h3>
+          <p data-i18n="features.inputDesc">功能机键盘状态模型，通过 SXMOBI 键盘事件投送按键，队列化分发 IShell_SendEvent，并由定时器恢复 IThread 协程。</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-icon">[IO]</div>
+          <h3 data-i18n="features.frontends">多前端共用核心</h3>
+          <p data-i18n="features.frontendsDesc">平台无关的 jraemu-core 驱动桌面窗口、无头工具（jra_headless 脚本按键与 PNG 捕获）以及 libretro / EmulatorJS 构建。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== GALLERY ====== -->
+  <section id="gallery" class="section section-alt">
+    <div class="container">
+      <h2 class="section-title" data-i18n="gallery.title">画面画廊</h2>
+      <p class="section-sub" data-i18n="gallery.sub">精选自已验证的确定性无头捕获 · 240×320 RGB565</p>
+      <div id="gallery-grid" class="gallery-groups"></div>
+      <p class="gallery-more"><a href="https://github.com/AloysHF/JraEmu/blob/master/docs/Game-Compatibility.md" target="_blank" rel="noopener" data-i18n="gallery.more">完整兼容性表、复现命令与已知限制见 Game Compatibility 文档 ↗</a></p>
+    </div>
+  </section>
+
+  <!-- ====== ARCHITECTURE ====== -->
+  <section id="architecture" class="section">
+    <div class="container">
+      <h2 class="section-title" data-i18n="arch.title">技术架构</h2>
+      <p class="section-sub" data-i18n="arch.sub">平台无关核心；前端只负责窗口、输入投送与打包交付</p>
+      <div class="arch-diagram">
+        <div class="arch-layer">
+          <div class="arch-label" data-i18n="arch.frontends">前端</div>
+          <div class="arch-boxes">
+            <div class="arch-box"><strong>jraemu</strong><small data-i18n="arch.standalone">桌面窗口 · minifb · 无头捕获</small></div>
+            <div class="arch-box"><strong>jraemu-libretro</strong><small data-i18n="arch.libretro">RetroArch · cdylib / staticlib</small></div>
+            <div class="arch-box"><strong>EmulatorJS</strong><small data-i18n="arch.browser">浏览器 · WebAssembly</small></div>
+          </div>
+        </div>
+        <div class="arch-connector">▼</div>
+        <div class="arch-layer">
+          <div class="arch-label" data-i18n="arch.core">核心引擎</div>
+          <div class="arch-boxes">
+            <div class="arch-box core-box">
+              <strong>jraemu-core</strong>
+              <div class="core-modules">
+                <span>.jra / .aif / .sig</span><span>apple_data / app.eda</span><span>ARMv5 / Thumb</span>
+                <span>Service Tables</span><span>Guest Heap</span><span>RGB565 Display</span>
+                <span>Keypad Events</span><span>Timers / IThread</span><span>Save Envelope</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="arch-connector">▼</div>
+        <div class="arch-layer">
+          <div class="arch-label" data-i18n="arch.platforms">目标平台</div>
+          <div class="arch-boxes">
+            <div class="arch-box small">Windows</div>
+            <div class="arch-box small">macOS</div>
+            <div class="arch-box small">Linux</div>
+            <div class="arch-box small">Android / iOS</div>
+            <div class="arch-box small">webOS</div>
+            <div class="arch-box small">Nintendo Switch</div>
+            <div class="arch-box small">WebAssembly</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== QUICK START ====== -->
+  <section id="quickstart" class="section section-alt">
+    <div class="container">
+      <h2 class="section-title" data-i18n="qs.title">快速开始</h2>
+      <p class="section-sub" data-i18n="qs.sub">几行命令即可检查包体并捕获客机画面</p>
+      <div class="qs-grid">
+        <article class="qs-card">
+          <h3><span class="qs-index">01</span> <span data-i18n="qs.desktop">桌面与无头运行</span></h3>
+          <ol>
+            <li data-i18n="qs.d1">从 Releases 下载对应平台二进制，或本地 cargo build --workspace</li>
+            <li><code>jraemu path/to/app.jra --info</code></li>
+            <li><code>jra_headless path/to/apple/ddz_240320 --frames 120 --press 40:lsk -S ddz.png</code></li>
+          </ol>
+        </article>
+        <article class="qs-card">
+          <h3><span class="qs-index">02</span> RetroArch</h3>
+          <ol>
+            <li data-i18n="qs.r1">构建 libretro 核心并放入 cores/，info 文件放入 info/</li>
+            <li><code>cargo build --release -p jraemu-libretro</code></li>
+            <li data-i18n="qs.r3">当前核心加载元数据并输出画面，原生运行时仍在接入</li>
+          </ol>
+        </article>
+        <article class="qs-card">
+          <h3><span class="qs-index">03</span> <span data-i18n="qs.build">从源码构建</span></h3>
+          <ol>
+            <li><code>git clone https://github.com/AloysHF/JraEmu.git</code></li>
+            <li><code>cargo build --workspace --release</code></li>
+            <li><code>cargo test --workspace --release</code></li>
+          </ol>
+        </article>
+      </div>
+      <p class="qs-note" data-i18n="qs.note">
+        说明：当前版本 0.1.0 的 libretro 核心只加载 .jra 包元数据并呈现帧缓冲，尚未在 retro_run 中启动原生运行时；桌面无头工具与独立前端可以运行已验证的标题。模拟器不随仓库分发任何游戏文件，请使用自己合法持有的 .jra 包。
+      </p>
+    </div>
+  </section>
+
+  <!-- ====== FOOTER ====== -->
+  <footer id="footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <img src="res/logo-banner.png" alt="JraEmu" height="34">
+        <p data-i18n="footer.desc">用 Rust 编写的 MTK apple/JRA 功能机应用模拟器</p>
+      </div>
+      <div class="footer-col">
+        <h4 data-i18n="footer.project">项目</h4>
+        <a href="https://github.com/AloysHF/JraEmu" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/AloysHF/JraEmu/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/AloysHF/JraEmu/blob/master/docs/CONTRIBUTING.md" target="_blank" rel="noopener" data-i18n="footer.contrib">贡献指南</a>
+      </div>
+      <div class="footer-col">
+        <h4 data-i18n="footer.community">社区</h4>
+        <a href="https://discord.gg/E4SQjXUkZy" target="_blank" rel="noopener">Discord</a>
+        <a href="https://qm.qq.com/q/LAO7DKAWUC" target="_blank" rel="noopener">QQ Group</a>
+      </div>
+      <div class="footer-col">
+        <h4 data-i18n="footer.docs">文档</h4>
+        <a href="https://github.com/AloysHF/JraEmu/blob/master/docs/Standalone-Emulator.md" target="_blank" rel="noopener" data-i18n="footer.standalone">独立模拟器</a>
+        <a href="https://github.com/AloysHF/JraEmu/blob/master/docs/RetroArch-Core.md" target="_blank" rel="noopener" data-i18n="footer.retro">RetroArch 核心</a>
+        <a href="https://github.com/AloysHF/JraEmu/blob/master/docs/Game-Compatibility.md" target="_blank" rel="noopener" data-i18n="footer.gamelist">游戏兼容性</a>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <p data-i18n="footer.copy">BSD 3-Clause © 2026 Aloys. Built with Rust.</p>
+    </div>
+  </footer>
+
+  <script src="js/main.js"></script>
 </body>
 </html>

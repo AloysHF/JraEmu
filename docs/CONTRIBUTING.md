@@ -1,30 +1,67 @@
 # Contributing
 
-## Code Style
+## Development workflow
 
-- Run `cargo fmt --all` before committing.
-- Ensure `cargo clippy --workspace --all-targets -- -D warnings` is clean.
-- Use `thiserror` enums in the core and `anyhow::Result` at frontend boundaries.
-- Use the `log` facade for diagnostics; never `println!` in the core.
-- Write comments and documentation in English.
+- Rust stable, edition 2021
+- `cargo build --workspace` builds the core, standalone frontend, tools and
+  libretro core; a plain `cargo build` builds only the libretro core (the
+  workspace `default-members`)
+- CI enforces `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets -- -D warnings`, plus the test suite
+- Install the Linux desktop libraries (`libasound2-dev libx11-dev
+  libxkbcommon-dev libudev-dev`) before building the workspace on Linux
+- Run `cargo test --workspace --release` before committing; for deterministic
+  guest runs use `cargo run --release -p jraemu-tools --bin jra_headless -- ...`
 
-## Layering Rules
+## House rules
 
-- `jraemu-core` must remain platform-independent and headlessly drivable. No
-  window, audio device, host filesystem, or libretro dependency in the core.
+- The core (`crates/jraemu-core`) stays platform-independent and headlessly
+  drivable: no window, audio-device, host-filesystem or libretro dependencies
+- Error handling: `thiserror` enums in the core, `anyhow::Result` at the
+  frontend boundaries; use the `log` facade for diagnostics, never `println!`
 - `unsafe` is confined to the libretro ABI boundary and must carry a
-  `// Safety:` comment.
-- Do not commit `.jra`, `app.eda`, `game.bin`, or other game binaries.
+  `// Safety:` comment
+- No C dependencies; the ARM interpreter stays pure Rust
+- Do not commit `.jra` packages, `app.eda`, `game.bin` or other game binaries
+- Emulator-rendered framebuffer captures under `docs/images/` are the only
+  game-derived tracked artifacts; never copy game assets, fonts or save data
+- Do not claim application compatibility without a reproducible headless test
+- Do not silently ignore unknown service slots, opcodes or container
+  structures — record the slot/opcode and return a typed error or log entry
+- Do not hardcode application-specific paths or resource names in core logic
+- Write comments and documentation in English
 
-## Format Work
+## Format work discipline
 
-- Distinguish verified byte-level findings from hypotheses in code and docs.
-- Never fabricate an opcode table, API slot, or compatibility claim.
-- Add deterministic regression tests that assert semantic outcomes, and verify
-  they fail on the buggy code before restoring a fix.
+JRA is a proprietary platform. Keep a clear boundary between "observed and
+verified" and "hypothesized / pending reverse engineering":
+
+- Never fabricate a decode, opcode table, API slot or compatibility claim
+- Log unknown opcodes, API slots and magic values at a reasonable level
+- Add deterministic regression tests that assert the semantic outcome of
+  runtime fixes, and verify the test fails on the buggy code before restoring
+  the fix
+- Update `README.md`, `docs/` (including `docs/Game-Compatibility.md`) and
+  `docs/images/` together with behavior changes
+
+## Tests
+
+- Add unit tests for parser/loader behaviour next to the code
+- Synthetic guest modules cover service gates, timers, display presentation
+  and keypad delivery
+- The ignored `corpus_smoke` integration test runs against a local
+  application directory (never commit that directory or its game files)
+- Compatibility captures use `scripts/batch-screenshots.ps1` and the recipes
+  listed in `docs/Game-Compatibility.md`
+
+## Commits
+
+Short imperative subjects with conventional-commit prefixes
+(`feat(core):`, `fix(libretro):`, `docs:`, `ci:`) matching the repository
+history. Keep code, documentation and tests for a change in one atomic commit.
 
 ## Workflow
 
-Each complete feature is one atomic commit: code, docs, and tests together.
 Read `tmp/project-status.md` before starting work and update it as work
-completes.
+completes; it is a local, git-ignored research note and must never be
+referenced from tracked files or commit messages.
