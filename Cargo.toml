@@ -26,6 +26,7 @@ serde = { version = "1", features = ["derive"] }  # Save-state serialization
 bincode = "1"             # Compact save-state binary encoding
 lz4_flex = "0.14"         # Save-state payload compression
 crc32fast = "1"           # Save-state integrity and content checksums
+md5 = "0.8"              # Legacy apple_data key schedule
 zip = { version = "2", default-features = false, features = ["deflate"] }  # .jra ZIP container
 image = { version = "0.25", default-features = false, features = ["png"] }  # PNG asset decoding
 clap = { version = "4", features = ["derive"] }  # CLI argument parsing (standalone)

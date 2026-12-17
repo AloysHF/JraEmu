@@ -1,10 +1,7 @@
 //! AEDL resource container recognizer.
 //!
-//! `AEDL` (`41 45 44 4c`) is the magic of a private bitmap/font resource
-//! container used by the apple platform (e.g. `SxImage/tdeng.res`, and some
-//! `.dll` modules). The internal layout is still under study; this module
-//! reports the header and provides deterministic entity detection without
-//! inventing a resource schema.
+//! A module variant wraps obfuscated native code. Other resource layouts
+//! remain unclassified.
 
 use crate::error::{JraError, Result};
 
@@ -34,6 +31,19 @@ impl AedlResource {
         })
     }
 
+    /// Decode only the variant whose payload validates as a packed module.
+    pub fn decode_module(&self) -> Result<Vec<u8>> {
+        let data = self
+            .raw
+            .strip_prefix(AEDL_MAGIC)
+            .ok_or_else(|| JraError::Decode("missing AEDL prefix".into()))?;
+        let decoded = super::fa::decode_payload(data)?;
+        if super::eda::Module::parse(&decoded)?.layout() != super::eda::Layout::Packed {
+            return Err(JraError::Unsupported("unrecognized AEDL payload".into()));
+        }
+        Ok(decoded)
+    }
+
     pub fn is_aedl(data: &[u8]) -> bool {
         data.len() >= 4 && data[..4] == *AEDL_MAGIC
     }
@@ -50,6 +60,33 @@ mod tests {
         let r = AedlResource::parse(data).unwrap();
         assert_eq!(r.length, 8);
         assert_eq!(&r.header[..4], AEDL_MAGIC);
+    }
+
+    #[test]
+    fn decodes_wrapped_module_only() {
+        let mut bytes = AEDL_MAGIC.to_vec();
+        let words = [
+            u32::from_le_bytes(super::super::eda::MAGIC),
+            0x94,
+            4,
+            0,
+            0,
+            0,
+        ];
+        let payload: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+        bytes.extend(payload.iter().map(|b| b ^ 24));
+        assert_eq!(
+            AedlResource::parse(&bytes)
+                .unwrap()
+                .decode_module()
+                .unwrap(),
+            payload
+        );
+        bytes[4] ^= 1;
+        assert!(AedlResource::parse(&bytes)
+            .unwrap()
+            .decode_module()
+            .is_err());
     }
 
     #[test]

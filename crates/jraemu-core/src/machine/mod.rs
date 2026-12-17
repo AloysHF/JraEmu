@@ -2,6 +2,7 @@
 
 pub mod display;
 pub mod input;
+pub mod loader;
 pub mod vfs;
 
 pub use display::{Resolution, Screen, DEFAULT_HEIGHT, DEFAULT_WIDTH};

@@ -109,6 +109,14 @@ impl AifManifest {
         })
     }
 
+    /// Application ID in the observed 0x40 record immediately before tag 0x50.
+    pub fn app_id(&self) -> Option<u32> {
+        let record = self.raw.windows(16).find(|w| {
+            w[..8] == [0x40, 0, 0, 0, 4, 0, 0, 0] && w[12..16] == 0x50u32.to_le_bytes()
+        })?;
+        Some(u32::from_le_bytes(record[8..12].try_into().unwrap()))
+    }
+
     /// Parses a manifest from a file path.
     pub fn from_path(path: &std::path::Path) -> Result<Self> {
         Self::parse(&std::fs::read(path)?)

@@ -1,96 +1,90 @@
-//! `.sig` signature-file recognizer.
-//!
-//! Observed layout (e.g. `abook/abook.sig`): a `0x0110` header followed by
-//! per-file entries of the form `{ name, 0x0000, 0x0040, 64-byte digest }`.
-//! Signature verification is intentionally not performed: the platform key
-//! material is not available. This module exposes structure for tools and
-//! records what is verified versus assumed.
+//! Version 0x1001 signature metadata. Parsing does not authenticate a module.
 
 use crate::error::{JraError, Result};
 
-/// Header word observed at the start of every `.sig` sample.
-pub const SIG_HEADER: u16 = 0x0110;
-/// Length of the digest stored per file entry.
+pub const SIG_HEADER: u16 = 0x1001;
 pub const DIGEST_LEN: usize = 64;
 
-/// One signed-file record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SigEntry {
-    /// Name of the protected file.
     pub name: String,
-    /// The 64-byte digest.
     pub digest: [u8; DIGEST_LEN],
 }
 
-/// Parsed signature manifest.
 #[derive(Debug, Clone)]
 pub struct SignatureFile {
     pub header: u16,
+    /// Application ID used by the loader as the apple_data key.
+    pub key: u32,
     pub entries: Vec<SigEntry>,
     pub raw: Vec<u8>,
 }
 
+fn invalid() -> JraError {
+    JraError::InvalidContainer("malformed signature record".into())
+}
+
+fn take<'a>(data: &mut &'a [u8], len: usize) -> Result<&'a [u8]> {
+    let (value, tail) = data.split_at_checked(len).ok_or_else(invalid)?;
+    *data = tail;
+    Ok(value)
+}
+
+fn short_field<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
+    let len = take(data, 1)?[0];
+    take(data, len.into())
+}
+
+fn signature<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
+    let size = u16::from_le_bytes(take(data, 2)?.try_into().unwrap());
+    take(data, size.into())
+}
+
 impl SignatureFile {
-    /// Parses a `.sig` file. Structural parsing succeeds even if individual
-    /// records cannot be identified; in that case `entries` is empty.
-    pub fn parse(data: &[u8]) -> Result<Self> {
-        if data.len() < 2 {
+    pub fn is_signature(data: &[u8]) -> bool {
+        data.starts_with(&SIG_HEADER.to_le_bytes())
+    }
+
+    /// Read just the fixed ten-byte prefix, without requiring the variable records.
+    pub fn header_key(data: &[u8]) -> Result<u32> {
+        if !Self::is_signature(data) {
             return Err(JraError::InvalidContainer(
-                "signature file too short".into(),
+                "unexpected signature version".into(),
             ));
         }
-        let header = u16::from_le_bytes([data[0], data[1]]);
-        if header != SIG_HEADER {
-            return Err(JraError::InvalidContainer(format!(
-                "unexpected signature header {header:#06x}"
-            )));
-        }
+        Ok(u32::from_le_bytes(
+            data.get(6..10).ok_or_else(invalid)?.try_into().unwrap(),
+        ))
+    }
 
-        let entries = scan_entries(data);
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        let key = Self::header_key(data)?;
+        let end = u32::from_le_bytes(data[2..6].try_into().unwrap()) as usize;
+        // The word at +2 points to the final length-prefixed signature.
+        let mut records = data.get(14..end).ok_or_else(invalid)?;
+        short_field(&mut records)?; // Optional device identifier.
+        let count = take(&mut records, 1)?[0];
+        let mut entries = Vec::new();
+        for _ in 0..count {
+            let name = short_field(&mut records)?;
+            let name = std::str::from_utf8(name)
+                .map_err(|_| invalid())?
+                .trim_end_matches('\0')
+                .to_owned();
+            let digest = signature(&mut records)?.try_into().map_err(|_| invalid())?;
+            entries.push(SigEntry { name, digest });
+        }
+        let mut tail = &data[end..];
+        if !records.is_empty() || signature(&mut tail)?.is_empty() || !tail.is_empty() {
+            return Err(invalid());
+        }
         Ok(Self {
-            header,
+            header: SIG_HEADER,
+            key,
             entries,
             raw: data.to_vec(),
         })
     }
-
-    /// Returns true when the bytes look like a signature file.
-    pub fn is_signature(data: &[u8]) -> bool {
-        data.len() >= 2 && u16::from_le_bytes([data[0], data[1]]) == SIG_HEADER
-    }
-}
-
-/// Scans for filename strings followed by a `0x40` length marker and a
-/// 64-byte digest. The scan is tolerant of the header's variable-sized fields.
-fn scan_entries(data: &[u8]) -> Vec<SigEntry> {
-    let mut out = Vec::new();
-    let mut pos = 2usize;
-    while pos < data.len() {
-        let start = pos;
-        while pos < data.len() && (data[pos].is_ascii_graphic() || data[pos] == b'.') {
-            pos += 1;
-        }
-        if pos - start < 3 {
-            pos = start + 1;
-            continue;
-        }
-        let name = String::from_utf8_lossy(&data[start..pos]).into_owned();
-        // Look ahead for the 0x40 marker within a short window.
-        let mut marker = pos;
-        let limit = (pos + 8).min(data.len());
-        while marker < limit && data[marker] != 0x40 {
-            marker += 1;
-        }
-        if marker + 1 + DIGEST_LEN <= data.len() && data[marker] == 0x40 {
-            let mut digest = [0u8; DIGEST_LEN];
-            digest.copy_from_slice(&data[marker + 1..marker + 1 + DIGEST_LEN]);
-            out.push(SigEntry { name, digest });
-            pos = marker + 1 + DIGEST_LEN;
-        } else {
-            pos = start + 1;
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -98,21 +92,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_synthetic_signature() {
-        let mut data = vec![0x10, 0x01, 0x00, 0x0b, 0x00];
-        data.extend_from_slice(b"game.bin");
-        data.extend_from_slice(&[0x00, 0x00, 0x40]);
-        data.extend(std::iter::repeat_n(0xA5u8, DIGEST_LEN));
-        let sig = SignatureFile::parse(&data).unwrap();
-        assert_eq!(sig.header, SIG_HEADER);
-        assert_eq!(sig.entries.len(), 1);
-        assert_eq!(sig.entries[0].name, "game.bin");
-        assert_eq!(sig.entries[0].digest[0], 0xA5);
+    fn reads_little_endian_header() {
+        let data = [1, 16, 0, 0, 0, 0, 0x78, 0x56, 0x34, 0x12];
+        assert_eq!(SignatureFile::header_key(&data).unwrap(), 0x12345678);
+        assert!(!SignatureFile::is_signature(&[16, 1]));
+        assert!(SignatureFile::header_key(&data[..9]).is_err());
+        assert!(SignatureFile::parse(&data).is_err());
     }
 
     #[test]
-    fn recognizes_header() {
-        assert!(SignatureFile::is_signature(&[0x10, 0x01]));
-        assert!(!SignatureFile::is_signature(&[0x00, 0x00]));
+    fn bounded_records() {
+        let mut data = vec![1, 16, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 2, 65, 0, 1, 7];
+        data.extend_from_slice(b"x.bin\0\0");
+        data.extend([64, 0]);
+        data.extend([0xa5; 64]);
+        let end = data.len() as u32;
+        data[2..6].copy_from_slice(&end.to_le_bytes());
+        data.extend([64, 0]);
+        data.extend([0x33; 64]);
+        let sig = SignatureFile::parse(&data).unwrap();
+        assert_eq!(sig.key, 7);
+        assert_eq!(sig.entries[0].name, "x.bin");
+        assert_eq!(sig.entries[0].digest, [0xa5; 64]);
+        for n in 0..data.len() {
+            assert!(SignatureFile::parse(&data[..n]).is_err());
+        }
+        data[2] += 1;
+        assert!(SignatureFile::parse(&data).is_err());
     }
 }

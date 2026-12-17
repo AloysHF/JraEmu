@@ -2,6 +2,9 @@
 
 pub mod aedl;
 pub mod aif;
+pub mod apple_data;
+pub mod eda;
+pub mod fa;
 pub mod font;
 pub mod jra;
 pub mod sig;

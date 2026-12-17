@@ -12,8 +12,8 @@ build dates such as `20110525`. It is **not** Java ME: no `MIDlet`, `CLDC`,
 |---|---|
 | Distribution | `.jra` = standard ZIP archive; install extracts to `c:\apple\` |
 | Manifest | `.aif` TLV-like structure (magic `aif\x10`) |
-| Program | `app.eda` (private-encoded payload), `game.bin` (encrypted block, sometimes `JTCU`) |
-| Native modules | `.dll` files containing genuine ARM machine code |
+| Program | Signed ARM entry module and optional XOR-encoded `app.eda` |
+| Native modules | ARM/Thumb code, FA1CE101 bundles and opaque DLL variants |
 | Resources | Standard PNG images, `AEDL` containers, `ansic.bin` bitmap font, `apg/` chunks |
 | Display | 240×320 RGB565 primary; 240×400 and 176×220 variants |
 | Text | GBK / UCS-2 |
@@ -25,7 +25,7 @@ build dates such as `20110525`. It is **not** Java ME: no `MIDlet`, `CLDC`,
 crates/
 ├── jraemu-core/         # Platform-independent engine (library)
 │   ├── src/format/      # .jra, .aif, .sig, AEDL, font parsers
-│   ├── src/machine/     # framebuffer, input, guest VFS
+│   ├── src/machine/     # framebuffer, input, guest VFS, ARM image loader
 │   ├── src/emulator.rs  # JraMachine: headless-drivable machine
 │   └── src/save_state.rs
 ├── jraemu/              # Standalone desktop frontend (minifb)
@@ -38,23 +38,19 @@ host-specific behavior lives in the frontend crates.
 
 ## Emulation Strategy
 
-The strategy is layered, from verified parsing toward the still-undocumented
-execution layer:
+The machine resolves the declared entry beside its manifest in either
+a package or a directory. It retains the original encrypted bytes.
+`JraMachine::prepare_entry` checks the application ID and signed filename,
+decrypts a copy, and calls `machine::loader::load`. The caller supplies
+guest addresses. The result holds the prefix, relocated body, entry PC
+and three argument registers. This operation does not verify signatures.
 
-1. **Container parsing** (implemented): read `.jra` ZIP members, parse `.aif`
-   manifests, recognize `.sig` files. Verified against real corpus files.
-2. **Asset decoding** (implemented): standard PNG decoding via `image`;
-   RGB565 framebuffer with XRGB8888 presentation; bitmap-font and AEDL
-   statistical recognizers.
-3. **Guest execution** (not implemented): executing the private `app.eda` and
-   `game.bin` payloads requires the undocumented virtual machine and the
-   platform's decryption keys. The core returns `JraError::NotImplemented`
-   here rather than fabricating guest behavior. See
-   [JRA File Formats](Jra-File-Formats.md) for the reverse-engineering status.
+The next execution layer needs an ARM/Thumb interpreter, guest memory and
+a bridge for shell, helper and OS calls. `boot` reports
+`JraError::NotImplemented` and leaves the machine loaded. See
+[JRA File Formats](Jra-File-Formats.md) for layout and dispatch details.
 
-## Headless Execution
-
-`JraMachine` can be driven entirely without a window:
+## Headless inspection
 
 ```rust
 use jraemu_core::{JraMachine, JraPackage};
@@ -62,13 +58,10 @@ use jraemu_core::{JraMachine, JraPackage};
 let pkg = JraPackage::from_path("game.jra".as_ref())?;
 let mut machine = JraMachine::new();
 machine.load_package(&pkg)?;
-for _ in 0..100 {
-    machine.run_frame(5_000_000)?;
-    let pixels = machine.frame_pixels();
-}
+// Example guest addresses for inspection only.
+let image = machine.prepare_entry(0x20000, 0x1000, 0x2000, 0x3000)?;
+assert_eq!(image.pc, image.base + 8);
 ```
-
-This is the basis for deterministic regression tests and corpus sweeps.
 
 ## Save States
 

@@ -7,18 +7,11 @@ of working rendering or interaction.
 
 ## Current Status
 
-The emulator currently parses every `.jra` package and installed application
-in the corpus at the container level (manifest, signature, assets). Full guest
-program execution is not implemented because the private `app.eda` and
-`game.bin` formats are undocumented. Therefore **no title is claimed as
-playable** at this time.
-
-## Corpus
-
-The local compatibility corpus (`tmp/jra_game/apple/`, git-ignored) contains
-66 application directories and 41 `.jra` packages. Representative titles:
-`abook`, `bsfb_240320`, `SxImage`, `cs_240320`, `ddz_240320`, `fish_240320`,
-`race_240320`, `zwjs_240320`.
+**No title has a verified playable frame.** The ignored `corpus_smoke`
+tests prepared the signed entries of 63 installed applications and 41
+packaged applications. All 62 secondary EDA programs decoded to recognized
+ARM layouts. These results cover parsing and relocation. The Rust core
+does not execute guest instructions or implement the display service yet.
 
 ## Verification Method
 

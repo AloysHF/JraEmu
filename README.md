@@ -17,13 +17,11 @@ MTK (MediaTek) feature phones. Applications are distributed as `.jra` ZIP
 packages and installed into a `c:\apple\` directory on the device; this
 project aims to run them on desktop, RetroArch, and in the browser.
 
-> **Status: experimental (0.1.0).** Container and asset parsing is
-> implemented; full application execution is under active reverse
-> engineering. Some program payloads (`app.eda`, `game.bin`) use private
-> encoded formats whose exact algorithms are not yet public. See
-> [Game Compatibility](docs/Game-Compatibility.md) for the honest,
-> test-backed state of each title — no compatibility is claimed without a
-> reproducible capture.
+> **Experimental (0.1.0)**. The core decrypts application entries, decodes
+> secondary programs and prepares relocated ARM images for inspection.
+> Guest CPU execution and platform services are still pending. See
+> [File formats](docs/Jra-File-Formats.md) and
+> [Game compatibility](docs/Game-Compatibility.md).
 
 Command, crate, and libretro core identifier: **`jraemu`**. Save-state
 signature: `JRASTAT`.
@@ -32,7 +30,9 @@ signature: `JRASTAT`.
 
 - `.jra` ZIP package reader and on-device `apple/` directory scanner
 - `.aif` TLV manifest parser (application name, entry point, icon, version)
-- `.sig` signature recognizer and integrity-check scaffolding
+- `.sig` metadata and application IDs, apple_data encryption and decryption
+- `app.eda` XOR decoding, native ARM image parsing and relocation
+- FA1CE101 bundle checksums and member decoding
 - Standard PNG asset decoding; RGB565 framebuffer and XRGB8888 presentation
 - AEDL resource container, monochrome bitmap font, and `apg/` chunk recognizers
 - Feature-phone keypad input (D-pad, digits, soft keys) with virtual keypad
@@ -86,7 +86,7 @@ cargo build -p jraemu-libretro --target wasm32-unknown-emscripten --profile wasm
 crates/
 ├── jraemu-core/         # Platform-independent emulator engine (library)
 │   ├── format/          # .jra ZIP, .aif TLV, .sig, AEDL/font/apg recognizers
-│   ├── machine/         # framebuffer, input, guest VFS, CPU/VM scaffolding
+│   ├── machine/         # framebuffer, input, guest VFS, ARM image loader
 │   └── emulator.rs      # JraMachine: headless-drivable machine
 ├── jraemu/              # Standalone desktop frontend (binary: jraemu)
 ├── jraemu-tools/        # jra_info / jra_extract / jra_headless binaries
