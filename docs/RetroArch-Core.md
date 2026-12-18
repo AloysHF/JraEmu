@@ -28,9 +28,11 @@ Only `$RETRO_ARCH_HOME/cores` and `$RETRO_ARCH_HOME/info` may be modified; do
 not touch other parts of the RetroArch installation.
 
 Prebuilt cores for Windows, macOS, Linux (x86_64, aarch64, i686, armhf),
-Android, iOS, webOS, Nintendo Switch and the browser (EmulatorJS) come from
+Android, iOS, webOS, Nintendo Switch, PlayStation Vita and the browser
+(EmulatorJS) come from
 the rolling `nightly-build` release. See [Switch Libretro
 Core](Switch-Libretro-Core.md) for the Switch archives.
+See [PS Vita Libretro Core](PSV-Libretro-Core.md) for the Vita VPK.
 
 ## Content
 
