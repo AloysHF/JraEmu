@@ -33,12 +33,6 @@ Android hosts in this emulator family. For JraEmu it declares:
 - supported extensions `jra` and `zip`; no firmware files
 - input preset `dpad-abcd-select`
 - portrait orientation and XRGB8888 pixel format
-- the note that the libretro core is experimental and does not wire the
-  native runtime yet
-
-The libretro core currently loads `.jra` package metadata and presents a
-blank frame only; audio output is silent and save states cover only the
-pre-boot machine header.
 
 ## Building the Android core locally
 

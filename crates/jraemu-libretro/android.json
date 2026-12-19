@@ -12,7 +12,7 @@
   "input": { "preset": "dpad-abcd-select" },
   "video": { "orientation": "portrait", "pixel_format": "xrgb8888" },
   "notes": {
-    "en": "Runs MTK apple/JRA (.jra and .zip) feature-phone applications with a portrait screen and phone keypad mapping. Experimental: the libretro core currently loads package metadata and presents a blank frame while the native runtime is not wired in; audio is not implemented.",
-    "zh": "运行联发科 apple/JRA 平台的功能机应用（.jra 与 .zip），使用竖屏画面与手机键盘映射。实验性：libretro 核心目前仅加载包信息并呈现空白画面，原生运行时尚未接入；暂不支持音频。"
+    "en": "Runs MTK apple/JRA (.jra and .zip) feature-phone applications with a portrait screen and phone keypad mapping.",
+    "zh": "运行联发科 apple/JRA 平台的功能机应用（.jra 与 .zip），使用竖屏画面与手机键盘映射。"
   }
 }
