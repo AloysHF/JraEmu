@@ -1,14 +1,18 @@
 {
-    "corename": "jraemu",
-    "corename_display": "JraEmu",
-    "package_name": "com.aloyshf.jraemu",
-    "version": "0.1.0",
-    "author": "Aloys",
-    "license": "BSD-3-Clause",
-    "description": "MTK apple/JRA application emulator",
-    "input": {
-        "pixel_format": "xrgb8888",
-        "preset": "dpad-abcd-select",
-        "save_state_format": 1
-    }
+  "schema": 1,
+  "core": "jraemu",
+  "so_name": "libjraemu.so",
+  "system": "jra",
+  "display_name": { "en": "JRA (MTK Apple)", "zh": "JRA（MTK Apple）" },
+  "short_name": "JRA",
+  "manufacturer": "MediaTek feature phones",
+  "supported_extensions": ["jra", "zip"],
+  "save_state_format": 1,
+  "firmware": [],
+  "input": { "preset": "dpad-abcd-select" },
+  "video": { "orientation": "portrait", "pixel_format": "xrgb8888" },
+  "notes": {
+    "en": "Runs MTK apple/JRA (.jra and .zip) feature-phone applications with a portrait screen and phone keypad mapping.",
+    "zh": "运行联发科 apple/JRA 平台的功能机应用（.jra 与 .zip），使用竖屏画面与手机键盘映射。"
+  }
 }

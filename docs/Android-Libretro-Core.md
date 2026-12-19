@@ -23,8 +23,16 @@ page (when available) manually.
    directory.
 3. **Load** a `.jra` application the same way as on desktop.
 
-The staged archive also includes `android.json` describing the `xrgb8888`
-pixel format and `dpad-abcd-select` controller preset.
+## Android host rules
+
+The staged archive also includes `android.json`, a system profile used by
+Android hosts in this emulator family. For JraEmu it declares:
+
+- `schema: 1`, `core: "jraemu"`, `so_name: "libjraemu.so"`, `system: "jra"`,
+  `display_name: { "en": "JRA (MTK Apple)", "zh": "JRA（MTK Apple）" }`
+- supported extensions `jra` and `zip`; no firmware files
+- input preset `dpad-abcd-select`
+- portrait orientation and XRGB8888 pixel format
 
 ## Building the Android core locally
 
