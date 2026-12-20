@@ -8,6 +8,7 @@ use jraemu_core::{JraMachine, JraPackage, Resolution};
 
 mod gamepad;
 mod input;
+use input::RemapSpec;
 
 #[derive(Parser, Debug)]
 #[command(name = "jraemu", about = "MTK apple/JRA application emulator")]
@@ -43,6 +44,10 @@ struct Args {
     /// Write a PNG screenshot in headless mode
     #[arg(short = 'S', long)]
     screenshot: Option<PathBuf>,
+
+    /// Remap a guest key in GUEST_KEY:KEY format
+    #[arg(long = "remap", value_name = "GUEST_KEY:KEY")]
+    remappings: Vec<RemapSpec>,
 }
 
 fn parse_resolution(s: &str) -> Option<Resolution> {
@@ -137,9 +142,10 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
     window.set_target_fps(30);
 
     let mut buffer = vec![0u32; w * h];
+    let keyboard = input::KeyboardMapper::new(&args.remappings);
     let mut gamepad = gamepad::GamepadMapper::new();
     while window.is_open() && !window.is_key_down(Key::Escape) {
-        let mut states = input::keyboard_states(|key| window.is_key_down(key));
+        let mut states = keyboard.states(|key| window.is_key_down(key));
         gamepad.or_into(&mut states);
         input::apply_states(&mut machine.input, &states);
 
@@ -162,4 +168,30 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
         machine.run_frame(5_000_000)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_key_remappings() {
+        let args = Args::try_parse_from([
+            "jraemu",
+            "game.jra",
+            "--remap",
+            "enter:space",
+            "--remap",
+            "up:w",
+        ])
+        .unwrap();
+
+        assert_eq!(args.remappings.len(), 2);
+        assert_eq!(args.remappings[0].to_string(), "enter:space");
+    }
+
+    #[test]
+    fn rejects_invalid_key_remappings() {
+        assert!(Args::try_parse_from(["jraemu", "game.jra", "--remap", "enter:escape"]).is_err());
+    }
 }

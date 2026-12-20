@@ -43,6 +43,20 @@ guest's 19-key phone keypad. Both sources can be used at the same time.
 Printable shifted digits are indistinguishable from the digit row in the
 window backend, so the number pad supplies `*` and `#`.
 
+The `--remap` option rebinds a guest key to any host key using
+`GUEST_KEY:KEY` syntax. Guest key names are `0`–`9`, `q` (left soft key),
+`e` (right soft key), `enter` (OK), `left`, `right`, `up`, `down`, `n`
+(`*`), and `m` (`#`); host keys use names such as `space`, `x`, `f1`, or
+`backspace`. Escape is always reserved for exiting:
+
+```bash
+# Confirm with Space instead of Enter
+jraemu path/to/app.jra --remap enter:space
+
+# Put the dpad on WASD and confirm on Space
+jraemu path/to/app.jra --remap up:w --remap down:s --remap left:a --remap right:d --remap enter:space
+```
+
 Physical gamepads use the RetroPad layout, identical to the libretro core:
 
 | RetroPad | Guest key |
@@ -74,6 +88,7 @@ for deterministic scripted input.
 | `--headless` | Run without a window |
 | `--frames N` | Frames to run in headless mode (default 60) |
 | `-S, --screenshot PATH` | Write a PNG screenshot in headless mode |
+| `--remap GUEST_KEY:KEY` | Remap a guest key to a host key (repeatable) |
 
 ## Package inspection
 

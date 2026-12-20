@@ -69,7 +69,8 @@ Save-state envelopes use the `JRASTAT` magic.
   176×220 variants)
 - **Standalone frontend** — the `jraemu` binary opens a scaled minifb window at
   30 fps, maps host keyboard and physical gamepad input onto the 19-key phone
-  keypad, and offers package inspection, headless frame stepping and PNG capture
+  keypad (with `--remap GUEST_KEY:KEY` key remapping), and offers package
+  inspection, headless frame stepping and PNG capture
 - **Headless harness and tools** — `jra_info`, `jra_extract` and `jra_headless`
   with deterministic `--press FRAME:KEY` schedules and PNG screenshots
 - **Libretro ABI and packaging** — full `retro_*` entry points, package
@@ -112,7 +113,9 @@ overrides the detected panel size (default 240×320).
 
 The window maps the host keyboard and a connected physical gamepad onto the
 guest keypad. Arrow keys move, Enter confirms, Z/X are the left/right soft
-keys, the number row drives 0-9, numpad `*` is `*` and numpad `/` is `#`; see
+keys, the number row drives 0-9, numpad `*` is `*` and numpad `/` is `#`.
+Rebind any guest key with `--remap GUEST_KEY:KEY` (for example
+`--remap enter:space`); see
 [Standalone Emulator](docs/Standalone-Emulator.md#controls) for the complete
 keyboard and RetroPad layout, including the gamepad number layer.
 `--virtual-keypad` is still reserved for a future on-screen keypad dock; use
