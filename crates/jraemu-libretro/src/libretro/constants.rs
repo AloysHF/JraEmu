@@ -53,6 +53,8 @@ pub const RETRO_DEVICE_ID_JOYPAD_L: u32 = 10;
 pub const RETRO_DEVICE_ID_JOYPAD_R: u32 = 11;
 pub const RETRO_DEVICE_ID_JOYPAD_L2: u32 = 12;
 pub const RETRO_DEVICE_ID_JOYPAD_R2: u32 = 13;
+pub const RETRO_DEVICE_ID_JOYPAD_L3: u32 = 14;
+pub const RETRO_DEVICE_ID_JOYPAD_R3: u32 = 15;
 
 // Analog stick indexes and axes.
 pub const RETRO_DEVICE_INDEX_ANALOG_LEFT: u32 = 0;
@@ -74,10 +76,15 @@ pub const RETROK_6: u32 = 54;
 pub const RETROK_7: u32 = 55;
 pub const RETROK_8: u32 = 56;
 pub const RETROK_9: u32 = 57;
+pub const RETROK_A: u32 = 97;
+pub const RETROK_Q: u32 = 113;
+pub const RETROK_S: u32 = 115;
+pub const RETROK_W: u32 = 119;
 pub const RETROK_X: u32 = 120;
 pub const RETROK_Z: u32 = 122;
 pub const RETROK_KP_ENTER: u32 = 271;
 pub const RETROK_UP: u32 = 273;
+pub const RETROK_RSHIFT: u32 = 303;
 pub const RETROK_DOWN: u32 = 274;
 pub const RETROK_RIGHT: u32 = 275;
 pub const RETROK_LEFT: u32 = 276;
@@ -106,12 +113,21 @@ mod tests {
         assert_eq!(RETRO_DEVICE_ID_JOYPAD_R, 11);
         assert_eq!(RETRO_DEVICE_ID_JOYPAD_L2, 12);
         assert_eq!(RETRO_DEVICE_ID_JOYPAD_R2, 13);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_L3, 14);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_R3, 15);
         assert_eq!(RETROK_RETURN, 13);
         assert_eq!(RETROK_0, 48);
         assert_eq!(RETROK_9, 57);
+        assert_eq!(RETROK_A, 97);
+        assert_eq!(RETROK_Q, 113);
+        assert_eq!(RETROK_S, 115);
+        assert_eq!(RETROK_W, 119);
+        assert_eq!(RETROK_X, 120);
+        assert_eq!(RETROK_Z, 122);
         assert_eq!(RETROK_ASTERISK, 42);
         assert_eq!(RETROK_HASH, 35);
         assert_eq!(RETROK_UP, 273);
         assert_eq!(RETROK_LEFT, 276);
+        assert_eq!(RETROK_RSHIFT, 303);
     }
 }

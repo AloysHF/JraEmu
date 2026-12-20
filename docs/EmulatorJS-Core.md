@@ -115,10 +115,12 @@ layout; the mapping becomes active once the libretro core forwards input:
 
 | Input | Guest key |
 |-------|-----------|
-| Arrow keys / WASD | D-pad |
+| Arrow keys | D-pad |
 | Enter | OK / confirm |
-| Z / X | Left / right soft keys |
-| 0–9, `*`, `#` | Numeric / star / pound keys |
+| X / Z | Left / right soft keys |
+| S / A | `*` / `#` |
+| 0–9 | Numeric keys |
+| RetroPad + L3 layer | Same RetroPad layout as the core (L3 = number layer) |
 
 ## Saves
 

@@ -112,13 +112,13 @@ at 30 fps. Press **Escape** or close the window to exit. `--screen WIDTHxHEIGHT`
 overrides the detected panel size (default 240×320).
 
 The window maps the host keyboard and a connected physical gamepad onto the
-guest keypad. Arrow keys move, Enter confirms, Z/X are the left/right soft
-keys, the number row drives 0-9, numpad `*` is `*` and numpad `/` is `#`.
-Rebind any guest key with `--remap GUEST_KEY:KEY` (for example
+guest keypad. Arrow keys move, Enter confirms, X/Z are the left/right soft
+keys, S is `*`, A is `#`, and the number row drives 0-9; Q, W and Right Shift
+are unused. Rebind any guest key with `--remap GUEST_KEY:KEY` (for example
 `--remap enter:space`); see
 [Standalone Emulator](docs/Standalone-Emulator.md#controls) for the complete
-keyboard, RetroPad and virtual-keypad layout, including the gamepad number
-layer. Pass `--virtual-keypad` to draw a clickable 19-key phone keypad dock
+keyboard, RetroPad and virtual-keypad layout, including the L3 number layer.
+Pass `--virtual-keypad` to draw a clickable 19-key phone keypad dock
 below the game screen; the same dock is available in RetroArch through the
 `Virtual Keypad` core option.
 

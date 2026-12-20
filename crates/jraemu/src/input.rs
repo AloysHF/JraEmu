@@ -1,10 +1,10 @@
 //! Host keyboard input mapping for the standalone window loop.
 //!
-//! The default layout and `--remap GUEST_KEY:KEY` syntax match CoolbarEmu:
-//! arrows move, Enter confirms, Z/X are the soft keys, the number row drives
-//! the keypad, and the number pad supplies `*` (numpad `*`) and `#` (numpad
-//! `/`) because printable shifted digits are indistinguishable from the digit
-//! row.
+//! The default layout is identical to the libretro keyboard table: arrows
+//! move, Enter confirms, X/Z are the left/right soft keys, S/A are `*`/`#`,
+//! and the number row drives 0-9. Every guest key has exactly one physical
+//! key; Q, W and Right Shift are unused. `--remap GUEST_KEY:KEY` rebinds a
+//! guest key to any host key.
 
 use std::str::FromStr;
 
@@ -25,15 +25,15 @@ const DEFAULT_KEY_MAP: &[(JraKey, &[Key])] = &[
     (JraKey::Digits(7), &[Key::Key7]),
     (JraKey::Digits(8), &[Key::Key8]),
     (JraKey::Digits(9), &[Key::Key9]),
-    (JraKey::LeftSoft, &[Key::Z]),
-    (JraKey::RightSoft, &[Key::X]),
-    (JraKey::Ok, &[Key::Enter, Key::NumPadEnter]),
+    (JraKey::LeftSoft, &[Key::X]),
+    (JraKey::RightSoft, &[Key::Z]),
+    (JraKey::Ok, &[Key::Enter]),
     (JraKey::Left, &[Key::Left]),
     (JraKey::Right, &[Key::Right]),
     (JraKey::Up, &[Key::Up]),
     (JraKey::Down, &[Key::Down]),
-    (JraKey::Star, &[Key::NumPadAsterisk]),
-    (JraKey::Hash, &[Key::NumPadSlash]),
+    (JraKey::Star, &[Key::S]),
+    (JraKey::Hash, &[Key::A]),
 ];
 
 /// One `--remap GUEST_KEY:KEY` entry.
@@ -339,30 +339,80 @@ mod tests {
             (Key::Left, JraKey::Left),
             (Key::Right, JraKey::Right),
             (Key::Enter, JraKey::Ok),
-            (Key::NumPadEnter, JraKey::Ok),
-            (Key::Z, JraKey::LeftSoft),
-            (Key::X, JraKey::RightSoft),
+            (Key::X, JraKey::LeftSoft),
+            (Key::Z, JraKey::RightSoft),
+            (Key::S, JraKey::Star),
+            (Key::A, JraKey::Hash),
             (Key::Key0, JraKey::Digits(0)),
             (Key::Key5, JraKey::Digits(5)),
             (Key::Key9, JraKey::Digits(9)),
-            (Key::NumPadAsterisk, JraKey::Star),
-            (Key::NumPadSlash, JraKey::Hash),
         ] {
             assert_eq!(pressed_keys(&mapper.states(|key| key == host)), [guest]);
         }
     }
 
     #[test]
-    fn keyboard_covers_every_guest_key() {
+    fn default_map_is_a_bijection_between_guest_keys_and_host_keys() {
+        assert_eq!(DEFAULT_KEY_MAP.len(), JraKey::ALL.len());
+        let mut guests = Vec::new();
+        let mut hosts = Vec::new();
+        for &(guest, host_keys) in DEFAULT_KEY_MAP {
+            assert_eq!(host_keys.len(), 1, "{guest:?} must have one host key");
+            guests.push(guest);
+            hosts.push(host_keys[0]);
+        }
+        for key in JraKey::ALL {
+            assert_eq!(
+                guests.iter().filter(|&&guest| guest == key).count(),
+                1,
+                "{key:?} must have exactly one host key"
+            );
+        }
+        for (index, host) in hosts.iter().enumerate() {
+            assert!(
+                !hosts[..index].contains(host),
+                "{host:?} is bound to more than one guest key"
+            );
+        }
+    }
+
+    #[test]
+    fn keyboard_covers_every_guest_key_exactly_once() {
         let mapper = KeyboardMapper::new(&[]);
+        let mut reached = [0usize; JraKey::ALL.len()];
         for &(guest, host_keys) in DEFAULT_KEY_MAP {
             for &host in host_keys {
                 let states = mapper.states(|key| key == host);
-                assert!(
-                    states[guest.code() as usize],
-                    "{host:?} did not press {guest:?}"
-                );
+                assert_eq!(pressed_keys(&states), [guest]);
+                reached[guest.code() as usize] += 1;
             }
+        }
+        for key in JraKey::ALL {
+            assert_eq!(
+                reached[key.code() as usize],
+                1,
+                "{key:?} must be reachable from exactly one host key"
+            );
+        }
+    }
+
+    #[test]
+    fn unused_host_keys_map_to_nothing() {
+        let mapper = KeyboardMapper::new(&[]);
+        for host in [
+            Key::Q,
+            Key::W,
+            Key::RightShift,
+            Key::NumPadEnter,
+            Key::NumPadAsterisk,
+            Key::NumPadSlash,
+            Key::Slash,
+            Key::Escape,
+        ] {
+            assert!(
+                pressed_keys(&mapper.states(|key| key == host)).is_empty(),
+                "{host:?} must not produce a guest key"
+            );
         }
     }
 

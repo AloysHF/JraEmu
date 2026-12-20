@@ -34,14 +34,17 @@ guest's 19-key phone keypad. Both sources can be used at the same time.
 | Host key | Guest key |
 |---|---|
 | Arrow keys | D-pad up / down / left / right |
-| Enter, Numpad Enter | OK / confirm |
-| Z / X | Left / right soft keys |
+| Enter | OK / confirm |
+| X | Left soft key |
+| Z | Right soft key |
+| S | `*` |
+| A | `#` |
 | 0–9 | Number keys |
-| Numpad `*` | `*` |
-| Numpad `/` | `#` |
 
-Printable shifted digits are indistinguishable from the digit row in the
-window backend, so the number pad supplies `*` and `#`.
+Every guest key has exactly one physical key and no aliases. Q, W and Right
+Shift are unused, and the number pad does not map `*`, `/` or Enter. The
+default table matches the libretro core's `RETRO_DEVICE_KEYBOARD` table and
+RetroArch's default keyboard-to-RetroPad bindings.
 
 The `--remap` option rebinds a guest key to any host key using
 `GUEST_KEY:KEY` syntax. Guest key names are `0`–`9`, `q` (left soft key),
@@ -53,7 +56,7 @@ The `--remap` option rebinds a guest key to any host key using
 # Confirm with Space instead of Enter
 jraemu path/to/app.jra --remap enter:space
 
-# Put the dpad on WASD and confirm on Space
+# Move the dpad to WASD and confirm with Space
 jraemu path/to/app.jra --remap up:w --remap down:s --remap left:a --remap right:d --remap enter:space
 ```
 
@@ -62,18 +65,21 @@ Physical gamepads use the RetroPad layout, identical to the libretro core:
 | RetroPad | Guest key |
 |---|---|
 | D-pad, left/right sticks | D-pad up / down / left / right |
-| A, B, Start | OK / confirm |
-| X, L | Left soft key |
-| Y, R | Right soft key |
-| L2 | `*` |
-| R2 | `#` |
-| Hold Select + D-pad/sticks | Digits 1–4 (up, down, left, right) |
-| Hold Select + A / B / X / Y | Digits 5 / 6 / 7 / 8 |
-| Hold Select + Start | Digit 9 |
-| Hold Select + L / R | Digit 0 |
+| Start | OK / confirm |
+| A | Left soft key |
+| B | Right soft key |
+| X | `*` |
+| Y | `#` |
+| Hold L3 + D-pad/sticks | Digits 1–4 (up, down, left, right) |
+| Hold L3 + A / B / X / Y | Digits 5 / 6 / 7 / 8 |
+| Hold L3 + Start | Digit 9 |
+| Hold L3 + L | Digit 0 |
 
-Select is a pure modifier: while held, the normal pad keys are suppressed and
-the face buttons produce digits instead.
+L3 is a pure modifier: while held, the normal pad keys are suppressed and the
+face buttons produce digits instead; L3 alone sends nothing. L, R, Select, L2,
+R2 and R3 are unused outside the L3 layer. Physical pads report the same
+layout through gilrs: South is A, East is B, North is X, West is Y, LeftThumb
+is L3 and LeftTrigger is L.
 
 ### Virtual keypad
 

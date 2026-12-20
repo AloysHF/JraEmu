@@ -48,30 +48,41 @@ The core reads the RetroPad (with analog sticks) and the keyboard each frame.
 | RetroPad | Guest key |
 |---|---|
 | D-pad, left/right sticks | D-pad up / down / left / right |
-| A, B, Start | OK / confirm |
-| X, L | Left soft key |
-| Y, R | Right soft key |
-| L2 | `*` |
-| R2 | `#` |
-| Hold Select + D-pad/sticks | Digits 1–4 (up, down, left, right) |
-| Hold Select + A / B / X / Y | Digits 5 / 6 / 7 / 8 |
-| Hold Select + Start | Digit 9 |
-| Hold Select + L / R | Digit 0 |
+| Start | OK / confirm |
+| A | Left soft key |
+| B | Right soft key |
+| X | `*` |
+| Y | `#` |
+| Hold L3 + D-pad/sticks | Digits 1–4 (up, down, left, right) |
+| Hold L3 + A / B / X / Y | Digits 5 / 6 / 7 / 8 |
+| Hold L3 + Start | Digit 9 |
+| Hold L3 + L | Digit 0 |
 
-Select is a pure modifier: while held, the normal pad keys are suppressed and
-the face buttons produce digits instead. The input descriptors registered with
-the frontend expose the same layout.
+L3 is a pure modifier: while held, the normal pad keys are suppressed and the
+face buttons produce digits instead; L3 alone sends nothing. L, R, Select, L2,
+R2 and R3 are unused outside the L3 layer. Each guest key has exactly one
+RetroPad entry or L3 combination, with no aliases. The input descriptors
+registered with the frontend expose the same layout.
 
 Keyboard input is polled through `RETRO_DEVICE_KEYBOARD`:
 
 | Host key | Guest key |
 |---|---|
 | Arrow keys | D-pad up / down / left / right |
-| Enter, Numpad Enter | OK / confirm |
-| Z / X | Left / right soft keys |
+| Enter | OK / confirm |
+| X | Left soft key |
+| Z | Right soft key |
+| S | `*` |
+| A | `#` |
 | 0–9 | Number keys |
-| `*` | `*` |
-| `#` | `#` |
+
+Every guest key has exactly one keyboard key and no aliases. Q, W and Right
+Shift are unused, and the number pad does not map `*`, `/` or Enter.
+RetroArch's default keyboard-to-RetroPad bindings match the direct keyboard
+table: X→A (left soft), Z→B (right soft), S→X (`*`), A→Y (`#`), Q→L (unused),
+Enter→Start (OK) and the arrow keys→D-pad. RetroPad and keyboard sources
+therefore combine as a plain logical OR per guest key, with no conflicts to
+resolve.
 
 ### Virtual keypad
 

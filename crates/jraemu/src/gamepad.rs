@@ -1,10 +1,10 @@
 //! Physical gamepad-to-guest-key mapping via gilrs.
 //!
 //! The layout mirrors the libretro core's RetroPad mapping one-to-one: D-pad
-//! and sticks move, South/East/Start confirm, North plus the left shoulder is
-//! the left soft key, West plus the right shoulder is the right soft key, L2
-//! fires `*`, and R2 fires `#`. Holding Select engages the number layer, which
-//! turns the pad into a numeric keypad.
+//! and sticks move, Start confirms, A (South) is the left soft key, B (East)
+//! is the right soft key, X (North) is `*`, and Y (West) is `#`. Holding L3
+//! (LeftThumb) engages the number layer: directions are 1-4, face buttons are
+//! 5-8, Start is 9 and L (LeftTrigger) is 0. L3 alone sends nothing.
 
 use gilrs::{Axis, Button, EventType, Gilrs};
 use jraemu_core::JraKey;
@@ -93,9 +93,9 @@ fn map_pad_keys(is_pressed: impl Fn(Button) -> bool, axis: impl Fn(Axis) -> f32)
     let right = is_pressed(Button::DPadRight) || stick_right;
 
     // Number layer: directions are 1-4 (up, down, left, right), face buttons
-    // are 5-8 (East, South, North, West), Start is 9, and either shoulder is 0.
-    // Select suppresses the normal pad keys while held and sends nothing alone.
-    if is_pressed(Button::Select) {
+    // are 5-8 (South, East, North, West), Start is 9 and LeftTrigger (L) is 0.
+    // L3 suppresses the normal pad keys while held and sends nothing alone.
+    if is_pressed(Button::LeftThumb) {
         if up {
             press(JraKey::Digits(1));
         }
@@ -108,10 +108,10 @@ fn map_pad_keys(is_pressed: impl Fn(Button) -> bool, axis: impl Fn(Axis) -> f32)
         if right {
             press(JraKey::Digits(4));
         }
-        if is_pressed(Button::East) {
+        if is_pressed(Button::South) {
             press(JraKey::Digits(5));
         }
-        if is_pressed(Button::South) {
+        if is_pressed(Button::East) {
             press(JraKey::Digits(6));
         }
         if is_pressed(Button::North) {
@@ -123,7 +123,7 @@ fn map_pad_keys(is_pressed: impl Fn(Button) -> bool, axis: impl Fn(Axis) -> f32)
         if is_pressed(Button::Start) {
             press(JraKey::Digits(9));
         }
-        if is_pressed(Button::LeftTrigger) || is_pressed(Button::RightTrigger) {
+        if is_pressed(Button::LeftTrigger) {
             press(JraKey::Digits(0));
         }
         return states;
@@ -141,22 +141,19 @@ fn map_pad_keys(is_pressed: impl Fn(Button) -> bool, axis: impl Fn(Axis) -> f32)
     if right {
         press(JraKey::Right);
     }
-    // South/East/Start all confirm, matching the libretro RetroPad layout.
-    if is_pressed(Button::South) || is_pressed(Button::East) || is_pressed(Button::Start) {
+    if is_pressed(Button::Start) {
         press(JraKey::Ok);
     }
-    // North plus the left shoulder duplicate the left soft key.
-    if is_pressed(Button::North) || is_pressed(Button::LeftTrigger) {
+    if is_pressed(Button::South) {
         press(JraKey::LeftSoft);
     }
-    // West plus the right shoulder duplicate the right soft key.
-    if is_pressed(Button::West) || is_pressed(Button::RightTrigger) {
+    if is_pressed(Button::East) {
         press(JraKey::RightSoft);
     }
-    if is_pressed(Button::LeftTrigger2) {
+    if is_pressed(Button::North) {
         press(JraKey::Star);
     }
-    if is_pressed(Button::RightTrigger2) {
+    if is_pressed(Button::West) {
         press(JraKey::Hash);
     }
     states
@@ -185,6 +182,53 @@ mod tests {
             .collect()
     }
 
+    const BASE_MAP: [(Button, JraKey); 9] = [
+        (Button::DPadUp, JraKey::Up),
+        (Button::DPadDown, JraKey::Down),
+        (Button::DPadLeft, JraKey::Left),
+        (Button::DPadRight, JraKey::Right),
+        (Button::Start, JraKey::Ok),
+        (Button::South, JraKey::LeftSoft),
+        (Button::East, JraKey::RightSoft),
+        (Button::North, JraKey::Star),
+        (Button::West, JraKey::Hash),
+    ];
+
+    const LAYER_MAP: [(Button, JraKey); 10] = [
+        (Button::DPadUp, JraKey::Digits(1)),
+        (Button::DPadDown, JraKey::Digits(2)),
+        (Button::DPadLeft, JraKey::Digits(3)),
+        (Button::DPadRight, JraKey::Digits(4)),
+        (Button::South, JraKey::Digits(5)),
+        (Button::East, JraKey::Digits(6)),
+        (Button::North, JraKey::Digits(7)),
+        (Button::West, JraKey::Digits(8)),
+        (Button::Start, JraKey::Digits(9)),
+        (Button::LeftTrigger, JraKey::Digits(0)),
+    ];
+
+    const ALL_BUTTONS: [Button; 19] = [
+        Button::DPadUp,
+        Button::DPadDown,
+        Button::DPadLeft,
+        Button::DPadRight,
+        Button::South,
+        Button::East,
+        Button::North,
+        Button::West,
+        Button::C,
+        Button::Z,
+        Button::LeftTrigger,
+        Button::LeftTrigger2,
+        Button::RightTrigger,
+        Button::RightTrigger2,
+        Button::Select,
+        Button::Start,
+        Button::Mode,
+        Button::LeftThumb,
+        Button::RightThumb,
+    ];
+
     #[test]
     fn idle_pad_reports_no_keys() {
         assert!(pressed_keys(none_pressed, zero_axis).is_empty());
@@ -211,123 +255,115 @@ mod tests {
     }
 
     #[test]
-    fn face_buttons_follow_retropad_layout() {
-        assert_eq!(
-            pressed_keys(|b| b == Button::South, zero_axis),
-            [JraKey::Ok]
-        );
-        assert_eq!(pressed_keys(|b| b == Button::East, zero_axis), [JraKey::Ok]);
-        assert_eq!(
-            pressed_keys(|b| b == Button::Start, zero_axis),
-            [JraKey::Ok]
-        );
-        assert_eq!(
-            pressed_keys(|b| b == Button::North, zero_axis),
-            [JraKey::LeftSoft]
-        );
-        assert_eq!(
-            pressed_keys(|b| b == Button::West, zero_axis),
-            [JraKey::RightSoft]
-        );
-    }
-
-    #[test]
-    fn shoulders_duplicate_soft_keys() {
-        assert_eq!(
-            pressed_keys(|b| b == Button::LeftTrigger, zero_axis),
-            [JraKey::LeftSoft]
-        );
-        assert_eq!(
-            pressed_keys(|b| b == Button::RightTrigger, zero_axis),
-            [JraKey::RightSoft]
-        );
-    }
-
-    #[test]
-    fn triggers_map_to_star_and_hash() {
-        assert_eq!(
-            pressed_keys(|b| b == Button::LeftTrigger2, zero_axis),
-            [JraKey::Star]
-        );
-        assert_eq!(
-            pressed_keys(|b| b == Button::RightTrigger2, zero_axis),
-            [JraKey::Hash]
-        );
-    }
-
-    #[test]
-    fn number_layer_maps_digits() {
-        let layer = |b: Button| b == Button::Select;
-        for (button, digit) in [
-            (Button::DPadUp, 1),
-            (Button::DPadDown, 2),
-            (Button::DPadLeft, 3),
-            (Button::DPadRight, 4),
-            (Button::East, 5),
-            (Button::South, 6),
-            (Button::North, 7),
-            (Button::West, 8),
-            (Button::Start, 9),
-            (Button::LeftTrigger, 0),
-            (Button::RightTrigger, 0),
-        ] {
+    fn buttons_follow_retropad_layout() {
+        for (button, guest) in BASE_MAP {
             assert_eq!(
-                pressed_keys(|b| layer(b) || b == button, zero_axis),
-                [JraKey::Digits(digit)],
-                "{button:?} should map to digit {digit}"
+                pressed_keys(|b| b == button, zero_axis),
+                [guest],
+                "{button:?} should map to {guest:?}"
             );
         }
     }
 
     #[test]
-    fn number_layer_suppresses_normal_keys_and_select_is_pure_modifier() {
-        assert_eq!(
-            pressed_keys(|b| b == Button::Select || b == Button::North, zero_axis),
-            [JraKey::Digits(7)]
-        );
-        assert!(pressed_keys(|b| b == Button::Select, zero_axis).is_empty());
-    }
-
-    #[test]
-    fn number_layer_directions_accept_the_sticks() {
-        assert_eq!(
-            pressed_keys(
-                |b| b == Button::Select,
-                |axis| if axis == Axis::LeftStickY { 0.8 } else { 0.0 },
-            ),
-            [JraKey::Digits(1)]
-        );
-    }
-
-    #[test]
-    fn every_guest_key_is_reachable_from_the_pad() {
-        let buttons = [
+    fn unused_buttons_and_l3_alone_report_no_keys() {
+        let mapped = [
             Button::DPadUp,
             Button::DPadDown,
             Button::DPadLeft,
             Button::DPadRight,
+            Button::Start,
             Button::South,
             Button::East,
             Button::North,
             Button::West,
-            Button::Start,
-            Button::Select,
-            Button::LeftTrigger,
-            Button::RightTrigger,
-            Button::LeftTrigger2,
-            Button::RightTrigger2,
+            Button::LeftThumb,
         ];
-        let mut reached = [false; JraKey::ALL.len()];
-        for button in buttons {
-            for states in [
-                map_pad_keys(|b| b == button, zero_axis),
-                map_pad_keys(|b| b == Button::Select || b == button, zero_axis),
-            ] {
-                for key in JraKey::ALL {
-                    reached[key.code() as usize] |= states[key.code() as usize];
-                }
+        for button in ALL_BUTTONS {
+            if mapped.contains(&button) {
+                continue;
+            }
+            assert!(
+                pressed_keys(|b| b == button, zero_axis).is_empty(),
+                "{button:?} must not produce a guest key"
+            );
+            if button != Button::LeftTrigger {
+                assert!(
+                    pressed_keys(|b| b == Button::LeftThumb || b == button, zero_axis).is_empty(),
+                    "L3 + {button:?} must not produce a guest key"
+                );
             }
         }
-        assert!(reached.into_iter().all(|present| present));
+        assert!(pressed_keys(|b| b == Button::LeftThumb, zero_axis).is_empty());
+    }
+
+    #[test]
+    fn l3_number_layer_maps_digits_and_hides_normal_keys() {
+        let layer = |b: Button| b == Button::LeftThumb;
+        for (button, guest) in LAYER_MAP {
+            assert_eq!(
+                pressed_keys(|b| layer(b) || b == button, zero_axis),
+                [guest],
+                "L3 + {button:?} should map to {guest:?}"
+            );
+        }
+        assert!(pressed_keys(layer, zero_axis).is_empty());
+    }
+
+    #[test]
+    fn l3_number_layer_directions_accept_the_sticks() {
+        let layer = |b: Button| b == Button::LeftThumb;
+        for (axis, value, digit) in [
+            (Axis::LeftStickY, 0.8, 1),
+            (Axis::LeftStickY, -0.8, 2),
+            (Axis::LeftStickX, -0.8, 3),
+            (Axis::LeftStickX, 0.8, 4),
+            (Axis::RightStickY, 0.8, 1),
+            (Axis::RightStickY, -0.8, 2),
+            (Axis::RightStickX, -0.8, 3),
+            (Axis::RightStickX, 0.8, 4),
+        ] {
+            assert_eq!(
+                pressed_keys(layer, |candidate| {
+                    if candidate == axis {
+                        value
+                    } else {
+                        0.0
+                    }
+                }),
+                [JraKey::Digits(digit)],
+                "{axis:?} = {value} with L3 should map to digit {digit}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_guest_key_is_reachable_exactly_once_from_the_pad() {
+        let mut counts = [0usize; JraKey::ALL.len()];
+        for (button, guest) in BASE_MAP {
+            let keys = pressed_keys(|b| b == button, zero_axis);
+            assert_eq!(keys, [guest]);
+            counts[guest.code() as usize] += 1;
+        }
+        for (button, guest) in LAYER_MAP {
+            let keys = pressed_keys(|b| b == Button::LeftThumb || b == button, zero_axis);
+            assert_eq!(keys, [guest]);
+            counts[guest.code() as usize] += 1;
+        }
+        for guest in JraKey::ALL {
+            assert_eq!(
+                counts[guest.code() as usize],
+                1,
+                "{guest:?} must be reachable from exactly one pad entry"
+            );
+        }
+    }
+
+    #[test]
+    fn pad_buttons_never_trigger_more_than_one_guest_key() {
+        for button in ALL_BUTTONS {
+            assert!(pressed_keys(|b| b == button, zero_axis).len() <= 1);
+            assert!(pressed_keys(|b| b == Button::LeftThumb || b == button, zero_axis).len() <= 1);
+        }
     }
 }
