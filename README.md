@@ -69,16 +69,17 @@ Save-state envelopes use the `JRASTAT` magic.
   176×220 variants)
 - **Standalone frontend** — the `jraemu` binary opens a scaled minifb window at
   30 fps, maps host keyboard and physical gamepad input onto the 19-key phone
-  keypad (with `--remap GUEST_KEY:KEY` key remapping and an optional clickable
+  keypad, forwards mouse/touch input on the game screen as guest pen events
+  (with `--remap GUEST_KEY:KEY` key remapping and an optional clickable
   `--virtual-keypad` dock), and offers package inspection, headless frame
   stepping and PNG capture
 - **Headless harness and tools** — `jra_info`, `jra_extract` and `jra_headless`
   with deterministic `--press FRAME:KEY` schedules and PNG screenshots
 - **Libretro ABI and packaging** — full `retro_*` entry points, package
-  loading, native runtime boot, RetroPad/analog stick, keyboard and
-  virtual-keypad pointer input forwarding, `Virtual Keypad` core option,
-  XRGB8888 frame presentation, core metadata, Android descriptor and the
-  Switch libnx feature gate
+  loading, native runtime boot, RetroPad/analog stick, keyboard and pointer
+  input (guest touch and virtual keypad) forwarding, `Virtual Keypad` core
+  option, XRGB8888 frame presentation, core metadata, Android descriptor and
+  the Switch libnx feature gate
 - **EmulatorJS pipeline** — `scripts/build-emulatorjs-core.sh` links the wasm
   staticlib into the EmulatorJS/RetroArch fork and packages the `.data` bundle
 - **Cross-platform builds** — Windows, Linux, macOS, Android, iOS, webOS,
@@ -118,9 +119,10 @@ are unused. Rebind any guest key with `--remap GUEST_KEY:KEY` (for example
 `--remap enter:space`); see
 [Standalone Emulator](docs/Standalone-Emulator.md#controls) for the complete
 keyboard, RetroPad and virtual-keypad layout, including the L3 number layer.
-Pass `--virtual-keypad` to draw a clickable 19-key phone keypad dock
-below the game screen; the same dock is available in RetroArch through the
-`Virtual Keypad` core option.
+Clicking or dragging the game screen sends guest pen events to titles that
+handle pen input; keypad-only titles ignore it. Pass `--virtual-keypad` to
+draw a clickable 19-key phone keypad dock below the game screen; the same
+dock is available in RetroArch through the `Virtual Keypad` core option.
 
 ### Package Inspection and Headless Runs
 

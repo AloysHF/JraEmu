@@ -79,11 +79,12 @@ impl JraKey {
     }
 }
 
-/// Per-frame key state.
+/// Per-frame key and touch state.
 #[derive(Debug, Default, Clone)]
 pub struct InputState {
     down: [bool; 19],
     pressed_this_frame: [bool; 19],
+    touch: Option<(u16, u16)>,
 }
 
 impl InputState {
@@ -105,6 +106,16 @@ impl InputState {
 
     pub fn was_pressed(&self, key: JraKey) -> bool {
         self.pressed_this_frame[Self::index(key)]
+    }
+
+    /// Sets the current guest touch point, or `None` when released.
+    pub fn set_touch(&mut self, point: Option<(u16, u16)>) {
+        self.touch = point;
+    }
+
+    /// Returns the current guest touch point, if the pointer is held.
+    pub fn touch(&self) -> Option<(u16, u16)> {
+        self.touch
     }
 
     /// Clears edge-triggered state at the end of a frame.
@@ -149,5 +160,15 @@ mod tests {
         assert!(!input.was_pressed(JraKey::Ok));
         input.set(JraKey::Ok, false);
         assert!(!input.is_down(JraKey::Ok));
+    }
+
+    #[test]
+    fn tracks_touch_point() {
+        let mut input = InputState::default();
+        assert_eq!(input.touch(), None);
+        input.set_touch(Some((120, 160)));
+        assert_eq!(input.touch(), Some((120, 160)));
+        input.set_touch(None);
+        assert_eq!(input.touch(), None);
     }
 }

@@ -159,19 +159,34 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
     while window.is_open() && !window.is_key_down(Key::Escape) {
         let mut states = keyboard.states(|key| window.is_key_down(key));
         gamepad.or_into(&mut states);
-        if args.virtual_keypad {
-            let point = window
-                .get_mouse_pos(MouseMode::Discard)
-                .map(|(x, y)| (x as i32 / scale_i32, y as i32 / scale_i32));
-            match (window.get_mouse_down(MouseButton::Left), point) {
-                (true, Some(point)) if point.1 >= sh as i32 => {
-                    hold.set(layout.button_at(point.0, point.1).map(|button| button.key));
-                }
-                _ => hold.clear(),
-            }
+        let pressed = window.get_mouse_down(MouseButton::Left);
+        let point = window
+            .get_mouse_pos(MouseMode::Discard)
+            .map(|(x, y)| (x as i32 / scale_i32, y as i32 / scale_i32));
+        let dock = if args.virtual_keypad && pressed {
+            point.and_then(|(x, y)| {
+                (y >= sh as i32)
+                    .then(|| layout.button_at(x, y).map(|button| button.key))
+                    .flatten()
+            })
         } else {
-            hold.clear();
-        }
+            None
+        };
+        hold.set(dock);
+        let touch = if pressed {
+            point.and_then(|(x, y)| {
+                if args.virtual_keypad && y >= sh as i32 {
+                    None
+                } else if (0..sw as i32).contains(&x) && (0..sh as i32).contains(&y) {
+                    Some((x as u16, y as u16))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        machine.input.set_touch(touch);
         if let Some(key) = hold.held() {
             states[key.code() as usize] = true;
         }

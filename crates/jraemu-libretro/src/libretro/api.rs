@@ -366,18 +366,16 @@ fn update_input(core: &mut Core) {
         }
         None => [false; JraKey::ALL.len()],
     };
-    if core.virtual_keypad {
-        let keypad_key = core.input_state.and_then(|read| {
+    let (keypad_key, touch) = core
+        .input_state
+        .map(|read| {
+            let width = core.machine.screen.resolution.width as u32;
+            let height = core.machine.screen.resolution.height as u32;
+            let presented = presented_height(core.virtual_keypad, width, height);
             // Safety: `read` is the frontend callback installed through
             // `retro_set_input_state`.
             let pressed =
                 unsafe { read(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED) != 0 };
-            if !pressed {
-                return None;
-            }
-            let width = core.machine.screen.resolution.width as u32;
-            let height = core.machine.screen.resolution.height as u32;
-            let presented = presented_height(true, width, height);
             // Safety: same pointer callback; coordinates are signed 16-bit axes.
             let x = pointer_axis(
                 unsafe { read(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) },
@@ -388,18 +386,26 @@ fn update_input(core: &mut Core) {
                 unsafe { read(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) },
                 presented,
             );
-            if y >= height {
-                Layout::new(width, height)
-                    .button_at(x as i32, y as i32)
-                    .map(|button| button.key)
-            } else {
-                None
+            if !pressed {
+                return (None, None);
             }
-        });
-        core.keypad.set(keypad_key);
-    } else {
-        core.keypad.clear();
-    }
+            if core.virtual_keypad && y >= height {
+                (
+                    Layout::new(width, height)
+                        .button_at(x as i32, y as i32)
+                        .map(|button| button.key),
+                    None,
+                )
+            } else {
+                (
+                    None,
+                    Some((x.min(width - 1) as u16, y.min(height - 1) as u16)),
+                )
+            }
+        })
+        .unwrap_or((None, None));
+    core.keypad.set(keypad_key);
+    core.machine.input.set_touch(touch);
     if let Some(key) = core.keypad.held() {
         states[key.code() as usize] = true;
     }

@@ -3,8 +3,8 @@
 JraEmu ships a libretro core (`jraemu_libretro`). The core implements the
 libretro ABI, loads `.jra` packages, boots the native runtime in
 `retro_load_game`, presents guest frames, and forwards RetroPad, analog stick,
-keyboard and virtual-keypad pointer input in `retro_run`. Live save states and
-audio output are not implemented yet.
+keyboard and pointer input (guest touch and the optional virtual keypad) in
+`retro_run`. Live save states and audio output are not implemented yet.
 
 ## Building
 
@@ -89,11 +89,15 @@ resolve.
 `Virtual Keypad` (`jraemu_virtual_keypad`, `disabled` default, `enabled`)
 appends the clickable 19-key phone keypad dock (`L`/`R`, D-pad, `OK`, `1`–`9`,
 `0`, `*`, `#`) below the guest screen and updates the reported geometry through
-`SET_GEOMETRY`. The pointer device on port 0 drives the dock: presses below
-the guest screen hold the hit key while pressed, and PRESSED/X/Y are polled
-each frame. JRA applications have no touchscreen, so pointer input on the
-guest area is ignored. The dock combines with RetroPad and keyboard states as
-a logical OR per guest key.
+`SET_GEOMETRY`. The pointer device on port 0 drives both the guest screen and
+the dock: presses below the guest screen hold the hit key while pressed,
+while presses on the guest screen send guest pen events, and PRESSED/X/Y are
+polled each frame. On the guest screen, a press sends pen down (`0x723`)
+followed by pen move (`0x724`), dragging sends pen move, and releasing sends
+pen up (`0x726`) at the last held coordinates, with X in wparam and Y in
+dwparam. Titles that handle pen input respond to mouse or touchscreen input;
+keypad-only titles ignore it. The dock combines with RetroPad and keyboard
+states as a logical OR per guest key.
 
 ## Core options
 
@@ -117,6 +121,6 @@ restore while a native runtime is active.
 | Load `.jra` package | Yes; metadata and screen geometry (240×320, 30 fps) |
 | Present frame | Yes; XRGB8888 buffer driven by the native runtime |
 | Guest execution | Yes: `retro_load_game` boots the runtime; `retro_run` advances frames |
-| Input forwarding | Yes: RetroPad, analog sticks, keyboard and virtual-keypad pointer input |
+| Input forwarding | Yes: RetroPad, analog sticks, keyboard and pointer input (guest touch and virtual keypad) |
 | Live save states | Pending: rejected while the native runtime is active |
 | Audio | Pending: silent |

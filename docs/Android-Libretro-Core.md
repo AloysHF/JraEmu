@@ -5,7 +5,8 @@ Android RetroArch-based frontends.
 
 > **Status: experimental.** The core loads `.jra` packages, boots the native
 > runtime, presents frames and forwards RetroPad/keyboard input plus
-> virtual-keypad pointer input; live save states are still pending. See
+> pointer input (guest touch and the virtual keypad); live save states are
+> still pending. See
 > [RetroArch Core](RetroArch-Core.md) and [Game Compatibility](Game-Compatibility.md).
 
 ## Install in RetroArch on Android

@@ -88,8 +88,15 @@ screen and grows the window accordingly. It exposes all 19 guest keys: `L`/`R`
 soft keys, the D-pad with `OK`, digits `1`–`9`/`0`, `*` and `#`. Left-clicking
 a dock button holds that guest key while the mouse button is down and releases
 it when released; keyboard, gamepad and keypad presses combine as a logical OR
-per guest key. JRA applications have no touchscreen, so mouse input is only
-used for the keypad dock.
+per guest key.
+
+Mouse or touch input on the guest screen is forwarded to the guest as pen
+events: a press sends pen down (`0x723`) followed by pen move (`0x724`),
+dragging sends pen move, and releasing sends pen up (`0x726`) at the last held
+coordinates, with X in wparam and Y in dwparam. Titles that handle pen input
+respond to clicks or drags; keypad-only titles ignore them. With
+`--virtual-keypad` enabled, the area below the guest screen becomes the
+clickable keypad dock while the game area keeps sending guest pen input.
 
 ```bash
 jraemu path/to/app.jra --virtual-keypad

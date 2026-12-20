@@ -169,8 +169,9 @@ observed text mode and a subset of raster operations are supported.
 - **Libretro** (`crates/jraemu-libretro`): implements the libretro ABI, loads
   `.jra` packages, boots the native runtime in `retro_load_game`, presents
   frames from `retro_run`, and forwards RetroPad/analog stick, keyboard and
-  virtual-keypad pointer input with registered input descriptors and the
-  `Virtual Keypad` core option. Live save states remain pending. The staticlib
+  pointer input (guest pen events and the virtual keypad) with registered
+  input descriptors and the `Virtual Keypad` core option. Live save states
+  remain pending. The staticlib
   target also feeds the EmulatorJS/WASM build.
 
 ## Save states
