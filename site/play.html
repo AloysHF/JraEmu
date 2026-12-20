@@ -72,7 +72,7 @@
       <span data-i18n="ctrl-ok"><kbd>Enter</kbd> 确认</span>
       <span data-i18n="ctrl-soft"><kbd>Z</kbd> / <kbd>X</kbd> 软键</span>
       <span data-i18n="ctrl-digits"><kbd>0–9</kbd> 数字键</span>
-      <span data-i18n="ctrl-pointer">支持鼠标点击与触屏（待核心接入输入）</span>
+      <span data-i18n="ctrl-pointer">支持 RetroPad 手柄、键盘与虚拟键盘指针输入</span>
       <button id="play-reset" class="play-reset" type="button" data-i18n="reset" hidden>换一个应用</button>
     </div>
 
@@ -98,7 +98,7 @@
           "eyebrow": "BROWSER PLAY · EMULATORJS · 0.1.0 EXPERIMENTAL",
           "title": "在线试玩 <span>JRA</span> 应用",
           "subtitle": "选择本机上的 <code>.jra</code> 文件，由 <strong>EmulatorJS</strong> 与 JraEmu WebAssembly 构建在浏览器中加载，文件不会上传到服务器。",
-          "notice": "<b>实验性提示：</b>当前 0.1.0 的 libretro 核心可启动原生运行时、呈现画面，并转发 RetroPad 与键盘输入；wasm / 浏览器构建仍为实验性且尚未验证，指针输入与即时存档尚未实现。",
+          "notice": "<b>实验性提示：</b>当前 0.1.0 的 libretro 核心可启动原生运行时、呈现画面，并转发 RetroPad、键盘与虚拟键盘指针输入；wasm / 浏览器构建仍为实验性且尚未验证，即时存档尚未实现。",
           "status-title": "正在加载核心…",
           "status-desc": "首次启动需要下载 WebAssembly 核心，请稍候。",
           "picker-title": "选择应用文件",
@@ -112,7 +112,7 @@
           "ctrl-ok": "<kbd>Enter</kbd> 确认",
           "ctrl-soft": "<kbd>Z</kbd> / <kbd>X</kbd> 软键",
           "ctrl-digits": "<kbd>0–9</kbd> 数字键",
-          "ctrl-pointer": "支持 RetroPad 手柄与键盘输入（指针输入尚未实现）",
+          "ctrl-pointer": "支持 RetroPad 手柄、键盘与虚拟键盘指针输入",
           "reset": "换一个应用",
           "note": "在线试玩使用 <a href=\"https://emulatorjs.org\">EmulatorJS</a>，即时存档只保存在浏览器本地。应用数据不随本站分发，请使用自己合法持有的文件。想离线游玩？从 <a href=\"https://github.com/AloysHF/JraEmu/releases\">Releases</a> 下载独立模拟器，或查看 <a href=\"https://github.com/AloysHF/JraEmu/blob/master/docs/Standalone-Emulator.md\">Standalone Emulator</a> 文档。"
         },
@@ -128,7 +128,7 @@
           "eyebrow": "BROWSER PLAY · EMULATORJS · 0.1.0 EXPERIMENTAL",
           "title": "Play <span>JRA</span> Apps Online",
           "subtitle": "Pick a <code>.jra</code> file from your device — <strong>EmulatorJS</strong> and the JraEmu WebAssembly build load it in the browser. Nothing is uploaded.",
-          "notice": "<b>Experimental notice:</b> the 0.1.0 libretro core boots the native runtime, presents frames and forwards RetroPad and keyboard input. The wasm / browser build remains experimental and unverified; pointer input and live save states are not implemented yet.",
+          "notice": "<b>Experimental notice:</b> the 0.1.0 libretro core boots the native runtime, presents frames and forwards RetroPad, keyboard and virtual-keypad pointer input. The wasm / browser build remains experimental and unverified; live save states are not implemented yet.",
           "status-title": "Loading core…",
           "status-desc": "The first launch downloads the WebAssembly core.",
           "picker-title": "Choose an application file",
@@ -142,7 +142,7 @@
           "ctrl-ok": "<kbd>Enter</kbd> Confirm",
           "ctrl-soft": "<kbd>Z</kbd> / <kbd>X</kbd> Soft keys",
           "ctrl-digits": "<kbd>0–9</kbd> Digits",
-          "ctrl-pointer": "RetroPad gamepad and keyboard supported (pointer input pending)",
+          "ctrl-pointer": "RetroPad gamepad, keyboard and virtual-keypad pointer supported (live save states pending)",
           "reset": "Play another app",
           "note": "Online play uses <a href=\"https://emulatorjs.org\">EmulatorJS</a>; save states stay in your browser only. App data is not distributed with this site, so use files you legally own. Prefer playing offline? Download the standalone emulator from <a href=\"https://github.com/AloysHF/JraEmu/releases\">Releases</a>, or read the <a href=\"https://github.com/AloysHF/JraEmu/blob/master/docs/Standalone-Emulator.md\">Standalone Emulator</a> documentation."
         }
