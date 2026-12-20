@@ -160,16 +160,19 @@ observed text mode and a subset of raster operations are supported.
 ## Frontends
 
 - **Standalone** (`crates/jraemu`): the `jraemu` binary. Opens a scaled minifb
-  window at 30 fps, or runs `--info`, `--headless --frames` and `-S/--screenshot`.
-  Host keyboard input and the optional virtual keypad dock are reserved but not
-  yet wired into the window loop.
+  window at 30 fps, maps host keyboard and physical gamepad (RetroPad layout)
+  input onto the guest keypad, optionally draws the clickable `--virtual-keypad`
+  dock, or runs `--info`, `--headless --frames` and `-S/--screenshot`.
 - **Headless tools** (`crates/jraemu-tools`): `jra_info` prints package metadata,
   `jra_extract` unpacks a package, and `jra_headless` runs fixed frame counts
   with `--instruction-limit`, `--press FRAME:KEY` and `-S/--screenshot`.
-- **Libretro** (`crates/jraemu-libretro`): implements the libretro ABI and loads
-  `.jra` packages, but currently only reports geometry and presents the frame
-  buffer; booting the native runtime and input forwarding are planned. The
-  staticlib target also feeds the EmulatorJS/WASM build.
+- **Libretro** (`crates/jraemu-libretro`): implements the libretro ABI, loads
+  `.jra` packages, boots the native runtime in `retro_load_game`, presents
+  frames from `retro_run`, and forwards RetroPad/analog stick, keyboard and
+  pointer input (guest pen events and the virtual keypad) with registered
+  input descriptors and the `Virtual Keypad` core option. Live save states
+  remain pending. The staticlib
+  target also feeds the EmulatorJS/WASM build.
 
 ## Save states
 

@@ -9,6 +9,7 @@ pub mod error;
 pub mod format;
 pub mod machine;
 pub mod save_state;
+pub mod virtual_keypad;
 
 pub use emulator::{JraMachine, MachineState, FRAME_RATE};
 pub use error::{JraError, Result};

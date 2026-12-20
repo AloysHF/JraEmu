@@ -12,7 +12,7 @@
   "input": { "preset": "dpad-abcd-select" },
   "video": { "orientation": "portrait", "pixel_format": "xrgb8888" },
   "notes": {
-    "en": "Runs MTK apple/JRA (.jra and .zip) feature-phone applications with a portrait screen and phone keypad mapping.",
-    "zh": "运行联发科 apple/JRA 平台的功能机应用（.jra 与 .zip），使用竖屏画面与手机键盘映射。"
+    "en": "Runs MTK apple/JRA (.jra and .zip) feature-phone applications with a portrait screen, phone keypad mapping, guest pen/touch input on the game screen and an optional virtual keypad dock.",
+    "zh": "运行联发科 apple/JRA 平台的功能机应用（.jra 与 .zip），使用竖屏画面与手机键盘映射，游戏画面支持 Guest 触摸/笔输入，并可启用屏幕下方的虚拟键盘。"
   }
 }

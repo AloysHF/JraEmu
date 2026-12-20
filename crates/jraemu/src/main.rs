@@ -4,7 +4,12 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use jraemu_core::virtual_keypad::{self, KeypadHold, Layout};
 use jraemu_core::{JraMachine, JraPackage, Resolution};
+
+mod gamepad;
+mod input;
+use input::RemapSpec;
 
 #[derive(Parser, Debug)]
 #[command(name = "jraemu", about = "MTK apple/JRA application emulator")]
@@ -40,6 +45,10 @@ struct Args {
     /// Write a PNG screenshot in headless mode
     #[arg(short = 'S', long)]
     screenshot: Option<PathBuf>,
+
+    /// Remap a guest key in GUEST_KEY:KEY format
+    #[arg(long = "remap", value_name = "GUEST_KEY:KEY")]
+    remappings: Vec<RemapSpec>,
 }
 
 fn parse_resolution(s: &str) -> Option<Resolution> {
@@ -119,11 +128,19 @@ fn main() -> Result<()> {
 }
 
 fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
-    use minifb::{Key, Window, WindowOptions};
+    use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
 
     let scale = args.scale.max(1);
-    let w = machine.screen.resolution.width * scale;
-    let h = machine.screen.resolution.height * scale;
+    let scale_i32 = scale as i32;
+    let sw = machine.screen.resolution.width;
+    let sh = machine.screen.resolution.height;
+    let canvas_height = if args.virtual_keypad {
+        Layout::canvas_height(sw as u32, sh as u32) as usize
+    } else {
+        sh
+    };
+    let w = sw * scale;
+    let h = canvas_height * scale;
     let mut window = Window::new(
         &format!("JraEmu — {}", machine.name),
         w,
@@ -134,14 +151,63 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
     window.set_target_fps(30);
 
     let mut buffer = vec![0u32; w * h];
+    let mut canvas = Vec::new();
+    let mut hold = KeypadHold::new();
+    let layout = Layout::new(sw as u32, sh as u32);
+    let keyboard = input::KeyboardMapper::new(&args.remappings);
+    let mut gamepad = gamepad::GamepadMapper::new();
     while window.is_open() && !window.is_key_down(Key::Escape) {
-        // Upscale the presented framebuffer by integer factor.
-        let src = machine.frame_pixels();
-        let sw = machine.screen.resolution.width;
-        let sh = machine.screen.resolution.height;
-        for y in 0..sh {
+        let mut states = keyboard.states(|key| window.is_key_down(key));
+        gamepad.or_into(&mut states);
+        let pressed = window.get_mouse_down(MouseButton::Left);
+        let point = window
+            .get_mouse_pos(MouseMode::Discard)
+            .map(|(x, y)| (x as i32 / scale_i32, y as i32 / scale_i32));
+        let dock = if args.virtual_keypad && pressed {
+            point.and_then(|(x, y)| {
+                (y >= sh as i32)
+                    .then(|| layout.button_at(x, y).map(|button| button.key))
+                    .flatten()
+            })
+        } else {
+            None
+        };
+        hold.set(dock);
+        let touch = if pressed {
+            point.and_then(|(x, y)| {
+                if args.virtual_keypad && y >= sh as i32 {
+                    None
+                } else if (0..sw as i32).contains(&x) && (0..sh as i32).contains(&y) {
+                    Some((x as u16, y as u16))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        machine.input.set_touch(touch);
+        if let Some(key) = hold.held() {
+            states[key.code() as usize] = true;
+        }
+        input::apply_states(&mut machine.input, &states);
+
+        // Compose the unscaled canvas, then upscale it by integer factor.
+        canvas.clear();
+        canvas.extend_from_slice(&machine.frame_pixels());
+        if args.virtual_keypad {
+            canvas.resize(sw * canvas_height, 0);
+            virtual_keypad::draw(
+                &mut canvas,
+                sw as u32,
+                canvas_height as u32,
+                sh as u32,
+                hold.held(),
+            );
+        }
+        for y in 0..canvas_height {
             for x in 0..sw {
-                let px = src[y * sw + x];
+                let px = canvas[y * sw + x];
                 for sy in 0..scale {
                     let base = (y * scale + sy) * w + x * scale;
                     buffer[base..base + scale].fill(px);
@@ -154,4 +220,36 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
         machine.run_frame(5_000_000)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_virtual_keypad_flag() {
+        let args = Args::try_parse_from(["jraemu", "game.jra", "--virtual-keypad"]).unwrap();
+        assert!(args.virtual_keypad);
+    }
+
+    #[test]
+    fn parses_key_remappings() {
+        let args = Args::try_parse_from([
+            "jraemu",
+            "game.jra",
+            "--remap",
+            "enter:space",
+            "--remap",
+            "up:w",
+        ])
+        .unwrap();
+
+        assert_eq!(args.remappings.len(), 2);
+        assert_eq!(args.remappings[0].to_string(), "enter:space");
+    }
+
+    #[test]
+    fn rejects_invalid_key_remappings() {
+        assert!(Args::try_parse_from(["jraemu", "game.jra", "--remap", "enter:escape"]).is_err());
+    }
 }

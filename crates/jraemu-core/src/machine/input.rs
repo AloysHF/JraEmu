@@ -16,6 +16,32 @@ pub enum JraKey {
 }
 
 impl JraKey {
+    /// All 19 guest keys in [`JraKey::code`] order.
+    ///
+    /// Frontends write every entry each frame so held keys stay down and
+    /// released keys propagate as edges.
+    pub const ALL: [Self; 19] = [
+        Self::Up,
+        Self::Down,
+        Self::Left,
+        Self::Right,
+        Self::Ok,
+        Self::LeftSoft,
+        Self::RightSoft,
+        Self::Star,
+        Self::Hash,
+        Self::Digits(0),
+        Self::Digits(1),
+        Self::Digits(2),
+        Self::Digits(3),
+        Self::Digits(4),
+        Self::Digits(5),
+        Self::Digits(6),
+        Self::Digits(7),
+        Self::Digits(8),
+        Self::Digits(9),
+    ];
+
     /// Parses a key name used by CLI `--press` and libretro mappings.
     pub fn from_name(name: &str) -> Option<Self> {
         let key = match name.to_ascii_lowercase().as_str() {
@@ -53,11 +79,12 @@ impl JraKey {
     }
 }
 
-/// Per-frame key state.
+/// Per-frame key and touch state.
 #[derive(Debug, Default, Clone)]
 pub struct InputState {
     down: [bool; 19],
     pressed_this_frame: [bool; 19],
+    touch: Option<(u16, u16)>,
 }
 
 impl InputState {
@@ -81,6 +108,16 @@ impl InputState {
         self.pressed_this_frame[Self::index(key)]
     }
 
+    /// Sets the current guest touch point, or `None` when released.
+    pub fn set_touch(&mut self, point: Option<(u16, u16)>) {
+        self.touch = point;
+    }
+
+    /// Returns the current guest touch point, if the pointer is held.
+    pub fn touch(&self) -> Option<(u16, u16)> {
+        self.touch
+    }
+
     /// Clears edge-triggered state at the end of a frame.
     pub fn end_frame(&mut self) {
         self.pressed_this_frame.fill(false);
@@ -101,6 +138,18 @@ mod tests {
     }
 
     #[test]
+    fn all_keys_cover_every_code_once() {
+        let mut seen = [false; JraKey::ALL.len()];
+        for key in JraKey::ALL {
+            let code = key.code() as usize;
+            assert!(code < seen.len());
+            assert!(!seen[code], "duplicate code {code} for {key:?}");
+            seen[code] = true;
+        }
+        assert!(seen.into_iter().all(|present| present));
+    }
+
+    #[test]
     fn tracks_press_edges() {
         let mut input = InputState::default();
         input.set(JraKey::Ok, true);
@@ -111,5 +160,15 @@ mod tests {
         assert!(!input.was_pressed(JraKey::Ok));
         input.set(JraKey::Ok, false);
         assert!(!input.is_down(JraKey::Ok));
+    }
+
+    #[test]
+    fn tracks_touch_point() {
+        let mut input = InputState::default();
+        assert_eq!(input.touch(), None);
+        input.set_touch(Some((120, 160)));
+        assert_eq!(input.touch(), Some((120, 160)));
+        input.set_touch(None);
+        assert_eq!(input.touch(), None);
     }
 }

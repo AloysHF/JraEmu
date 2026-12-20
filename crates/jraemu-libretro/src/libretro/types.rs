@@ -110,6 +110,21 @@ pub enum retro_memory_map_flags {
 }
 
 #[repr(C)]
+pub struct retro_variable {
+    pub key: *const c_char,
+    pub value: *const c_char,
+}
+
+#[repr(C)]
+pub struct retro_input_descriptor {
+    pub port: u32,
+    pub device: u32,
+    pub index: u32,
+    pub id: u32,
+    pub description: *const c_char,
+}
+
+#[repr(C)]
 pub struct retro_memory_descriptor {
     pub flags: u64,
     pub ptr: *const c_void,

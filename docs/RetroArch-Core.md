@@ -1,10 +1,10 @@
 # RetroArch Core
 
 JraEmu ships a libretro core (`jraemu_libretro`). The core implements the
-libretro ABI and loads `.jra` packages, but the current 0.1.0 build only loads
-package metadata and presents the frame buffer: `retro_run` does not yet boot
-the native runtime. The standalone and headless harnesses are the working way
-to run applications today.
+libretro ABI, loads `.jra` packages, boots the native runtime in
+`retro_load_game`, presents guest frames, and forwards RetroPad, analog stick,
+keyboard and pointer input (guest touch and the optional virtual keypad) in
+`retro_run`. Live save states and audio output are not implemented yet.
 
 ## Building
 
@@ -43,23 +43,69 @@ See [PS Vita Libretro Core](PSV-Libretro-Core.md) for the Vita VPK.
 
 ## Controls
 
-The RetroPad mapping below is the intended layout for when input forwarding is
-wired; keypad state is not yet read by `retro_run`.
+The core reads the RetroPad (with analog sticks) and the keyboard each frame.
 
 | RetroPad | Guest key |
 |---|---|
-| D-pad | Direction keys |
-| A / Start | OK / confirm |
+| D-pad, left/right sticks | D-pad up / down / left / right |
+| Start | OK / confirm |
+| A | Left soft key |
 | B | Right soft key |
-| X | Left soft key |
+| X | `*` |
 | Y | `#` |
-| Select | `*` |
-| L / R | Digits layer |
+| Hold L3 + D-pad/sticks | Digits 1–4 (up, down, left, right) |
+| Hold L3 + A / B / X / Y | Digits 5 / 6 / 7 / 8 |
+| Hold L3 + Start | Digit 9 |
+| Hold L3 + L | Digit 0 |
+
+L3 is a pure modifier: while held, the normal pad keys are suppressed and the
+face buttons produce digits instead; L3 alone sends nothing. L, R, Select, L2,
+R2 and R3 are unused outside the L3 layer. Each guest key has exactly one
+RetroPad entry or L3 combination, with no aliases. The input descriptors
+registered with the frontend expose the same layout.
+
+Keyboard input is polled through `RETRO_DEVICE_KEYBOARD`:
+
+| Host key | Guest key |
+|---|---|
+| Arrow keys | D-pad up / down / left / right |
+| Enter | OK / confirm |
+| X | Left soft key |
+| Z | Right soft key |
+| S | `*` |
+| A | `#` |
+| 0–9 | Number keys |
+
+Every guest key has exactly one keyboard key and no aliases. Q, W and Right
+Shift are unused, and the number pad does not map `*`, `/` or Enter.
+RetroArch's default keyboard-to-RetroPad bindings match the direct keyboard
+table: X→A (left soft), Z→B (right soft), S→X (`*`), A→Y (`#`), Q→L (unused),
+Enter→Start (OK) and the arrow keys→D-pad. RetroPad and keyboard sources
+therefore combine as a plain logical OR per guest key, with no conflicts to
+resolve.
+
+### Virtual keypad
+
+`Virtual Keypad` (`jraemu_virtual_keypad`, `disabled` default, `enabled`)
+appends the clickable 19-key phone keypad dock (`L`/`R`, D-pad, `OK`, `1`–`9`,
+`0`, `*`, `#`) below the guest screen and updates the reported geometry through
+`SET_GEOMETRY`. The pointer device on port 0 drives both the guest screen and
+the dock: presses below the guest screen hold the hit key while pressed,
+while presses on the guest screen send guest pen events, and PRESSED/X/Y are
+polled each frame. On the guest screen, a press sends pen down (`0x723`)
+followed by pen move (`0x724`), dragging sends pen move, and releasing sends
+pen up (`0x726`) at the last held coordinates, with X in wparam and Y in
+dwparam. Titles that handle pen input respond to mouse or touchscreen input;
+keypad-only titles ignore it. The dock combines with RetroPad and keyboard
+states as a logical OR per guest key.
 
 ## Core options
 
-`jraemu_libretro.info` sets `core_options = "false"`. No behavior-affecting
-core options are exposed and audio output is silent.
+`jraemu_libretro.info` sets `core_options = "true"`.
+
+| Option | Key | Default | Values |
+|---|---|---|---|
+| `Virtual Keypad` | `jraemu_virtual_keypad` | `disabled` | `disabled`, `enabled` |
 
 ## Save states
 
@@ -73,8 +119,8 @@ restore while a native runtime is active.
 | Capability | Current 0.1.0 behaviour |
 |---|---|
 | Load `.jra` package | Yes; metadata and screen geometry (240×320, 30 fps) |
-| Present frame | Yes; XRGB8888 buffer, blank until runtime boot is wired |
-| Guest execution | Pending: `retro_run` calls `run_frame` without booting |
-| Input forwarding | Pending: `retro_input_poll` is called, results are unused |
+| Present frame | Yes; XRGB8888 buffer driven by the native runtime |
+| Guest execution | Yes: `retro_load_game` boots the runtime; `retro_run` advances frames |
+| Input forwarding | Yes: RetroPad, analog sticks, keyboard and pointer input (guest touch and virtual keypad) |
 | Live save states | Pending: rejected while the native runtime is active |
 | Audio | Pending: silent |

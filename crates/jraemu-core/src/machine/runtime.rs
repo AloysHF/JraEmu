@@ -96,6 +96,7 @@ pub(crate) struct Runtime {
     app: u32,
     handler: u32,
     keys_down: u32,
+    touch_down: Option<(u16, u16)>,
 }
 
 impl Runtime {
@@ -137,6 +138,7 @@ impl Runtime {
             app: 0,
             handler: 0,
             keys_down: 0,
+            touch_down: None,
         })
     }
 
@@ -239,6 +241,7 @@ impl Runtime {
     ) -> Result<()> {
         self.ticks += 1;
         self.deliver_keys(input, fs, screen, &mut budget)?;
+        self.deliver_pointer(input, fs, screen, &mut budget)?;
         self.dispatch_messages(fs, screen, &mut budget)?;
         self.run_threads(fs, screen, &mut budget)?;
         let now = self.ticks * 1000 / 30;
@@ -337,6 +340,65 @@ impl Runtime {
             }
         }
         self.keys_down = mask;
+        Ok(())
+    }
+
+    /// Delivers guest pen events using the firmware's event codes.
+    ///
+    /// A press starts with pen-down (0x723) followed by a move (0x724), a
+    /// drag reports moves (0x724), and releasing reports pen-up (0x726) at
+    /// the last held coordinates. The coordinates travel as wparam/dwparam.
+    fn deliver_pointer(
+        &mut self,
+        input: &InputState,
+        fs: &MemoryVfs,
+        screen: &mut Screen,
+        budget: &mut u64,
+    ) -> Result<()> {
+        let current = input.touch();
+        let previous = self.touch_down;
+        if current == previous {
+            return Ok(());
+        }
+        match (previous, current) {
+            (None, Some((x, y))) => {
+                let coordinates = [u32::from(x), u32::from(y)];
+                self.call(
+                    self.handler,
+                    &[self.app, 0x723, coordinates[0], coordinates[1]],
+                    fs,
+                    screen,
+                    budget,
+                )?;
+                self.call(
+                    self.handler,
+                    &[self.app, 0x724, coordinates[0], coordinates[1]],
+                    fs,
+                    screen,
+                    budget,
+                )?;
+            }
+            (Some(_), Some((x, y))) => {
+                self.call(
+                    self.handler,
+                    &[self.app, 0x724, u32::from(x), u32::from(y)],
+                    fs,
+                    screen,
+                    budget,
+                )?;
+            }
+            (Some((x, y)), None) => {
+                self.call(
+                    self.handler,
+                    &[self.app, 0x726, u32::from(x), u32::from(y)],
+                    fs,
+                    screen,
+                    budget,
+                )?;
+            }
+            (None, None) => {}
+        }
+        self.touch_down = current;
         Ok(())
     }
 
@@ -751,6 +813,57 @@ mod tests {
         .unwrap();
         assert_eq!(screen.pixels, [0, 0x7e0, 0, 0xffff]);
         assert_eq!(rt.presentations, 1);
+    }
+
+    #[test]
+    fn pen_events_use_firmware_codes_and_last_coordinates() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let mut screen = Screen::new(Resolution::new(240, 320));
+        let mut budget = 100_000;
+        rt.mem.map(0x280000, 0x1000, true, true).unwrap();
+        for (i, word) in [
+            0xE484_1004u32, // str r1, [r4], #4
+            0xE484_2004,    // str r2, [r4], #4
+            0xE484_3004,    // str r3, [r4], #4
+            0xE12F_FF1E,    // bx lr
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            rt.mem.put(0x280000 + i as u32 * 4, word).unwrap();
+        }
+        rt.app = 0x1234;
+        rt.handler = 0x280000;
+        rt.cpu.r[4] = 0x26000;
+        let mut input = InputState::default();
+
+        rt.deliver_pointer(&input, &fs, &mut screen, &mut budget)
+            .unwrap();
+        input.set_touch(Some((10, 20)));
+        rt.deliver_pointer(&input, &fs, &mut screen, &mut budget)
+            .unwrap();
+        input.set_touch(Some((30, 40)));
+        rt.deliver_pointer(&input, &fs, &mut screen, &mut budget)
+            .unwrap();
+        input.set_touch(None);
+        rt.deliver_pointer(&input, &fs, &mut screen, &mut budget)
+            .unwrap();
+        rt.deliver_pointer(&input, &fs, &mut screen, &mut budget)
+            .unwrap();
+
+        let log: Vec<u32> = (0..12)
+            .map(|i| rt.mem.word(0x26000 + i * 4).unwrap())
+            .collect();
+        assert_eq!(
+            log,
+            [
+                0x723, 10, 20, // pen down
+                0x724, 10, 20, // initial move
+                0x724, 30, 40, // drag move
+                0x726, 30, 40, // pen up at the last point
+            ]
+        );
     }
 
     #[test]

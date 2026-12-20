@@ -26,19 +26,85 @@ The default panel is 240×320; `--screen WIDTHxHEIGHT` overrides it. Press
 **Escape** or close the window to exit. If the guest halts on an unsupported
 instruction or service call, the command exits with that error.
 
-> **Current limitation.** The window loop presents frames only. Host keyboard
-> input and `--virtual-keypad` are not wired yet; use `jra_headless` with
-> `--press` schedules for deterministic interaction.
+### Controls
 
-### Planned keyboard mapping
+The window maps host keyboard and a connected physical gamepad onto the
+guest's 19-key phone keypad. Both sources can be used at the same time.
 
 | Host key | Guest key |
 |---|---|
-| Arrow keys | D-pad |
+| Arrow keys | D-pad up / down / left / right |
 | Enter | OK / confirm |
-| Z / X | Left / right soft keys |
+| X | Left soft key |
+| Z | Right soft key |
+| S | `*` |
+| A | `#` |
 | 0–9 | Number keys |
-| `*`, `#` | Star / pound (scripted name: `star`, `pound`) |
+
+Every guest key has exactly one physical key and no aliases. Q, W and Right
+Shift are unused, and the number pad does not map `*`, `/` or Enter. The
+default table matches the libretro core's `RETRO_DEVICE_KEYBOARD` table and
+RetroArch's default keyboard-to-RetroPad bindings.
+
+The `--remap` option rebinds a guest key to any host key using
+`GUEST_KEY:KEY` syntax. Guest key names are `0`–`9`, `q` (left soft key),
+`e` (right soft key), `enter` (OK), `left`, `right`, `up`, `down`, `n`
+(`*`), and `m` (`#`); host keys use names such as `space`, `x`, `f1`, or
+`backspace`. Escape is always reserved for exiting:
+
+```bash
+# Confirm with Space instead of Enter
+jraemu path/to/app.jra --remap enter:space
+
+# Move the dpad to WASD and confirm with Space
+jraemu path/to/app.jra --remap up:w --remap down:s --remap left:a --remap right:d --remap enter:space
+```
+
+Physical gamepads use the RetroPad layout, identical to the libretro core:
+
+| RetroPad | Guest key |
+|---|---|
+| D-pad, left/right sticks | D-pad up / down / left / right |
+| Start | OK / confirm |
+| A | Left soft key |
+| B | Right soft key |
+| X | `*` |
+| Y | `#` |
+| Hold L3 + D-pad/sticks | Digits 1–4 (up, down, left, right) |
+| Hold L3 + A / B / X / Y | Digits 5 / 6 / 7 / 8 |
+| Hold L3 + Start | Digit 9 |
+| Hold L3 + L | Digit 0 |
+
+L3 is a pure modifier: while held, the normal pad keys are suppressed and the
+face buttons produce digits instead; L3 alone sends nothing. L, R, Select, L2,
+R2 and R3 are unused outside the L3 layer. Physical pads report the same
+layout through gilrs: South is A, East is B, North is X, West is Y, LeftThumb
+is L3 and LeftTrigger is L.
+
+### Virtual keypad
+
+`--virtual-keypad` appends a phone-shaped 3×7 keypad dock below the game
+screen and grows the window accordingly. It exposes all 19 guest keys: `L`/`R`
+soft keys, the D-pad with `OK`, digits `1`–`9`/`0`, `*` and `#`. Left-clicking
+a dock button holds that guest key while the mouse button is down and releases
+it when released; keyboard, gamepad and keypad presses combine as a logical OR
+per guest key.
+
+Mouse or touch input on the guest screen is forwarded to the guest as pen
+events: a press sends pen down (`0x723`) followed by pen move (`0x724`),
+dragging sends pen move, and releasing sends pen up (`0x726`) at the last held
+coordinates, with X in wparam and Y in dwparam. Titles that handle pen input
+respond to clicks or drags; keypad-only titles ignore them. With
+`--virtual-keypad` enabled, the area below the guest screen becomes the
+clickable keypad dock while the game area keeps sending guest pen input.
+
+```bash
+jraemu path/to/app.jra --virtual-keypad
+```
+
+The libretro core exposes the same dock through the `Virtual Keypad` core
+option and reads it with the libretro pointer device. Use `jra_headless` with
+`--press` schedules for deterministic scripted input.
 
 ## Options
 
@@ -46,11 +112,12 @@ instruction or service call, the command exits with that error.
 |---|---|
 | `--scale N` | Integer window scale factor (default 1) |
 | `--screen WxH` | Override the panel resolution (default 240×320) |
-| `--virtual-keypad` | Reserved for the on-screen keypad dock; not wired yet |
+| `--virtual-keypad` | Draw the clickable 19-key phone keypad dock below the game screen |
 | `--info` | Print package metadata and exit |
 | `--headless` | Run without a window |
 | `--frames N` | Frames to run in headless mode (default 60) |
 | `-S, --screenshot PATH` | Write a PNG screenshot in headless mode |
+| `--remap GUEST_KEY:KEY` | Remap a guest key to a host key (repeatable) |
 
 ## Package inspection
 
