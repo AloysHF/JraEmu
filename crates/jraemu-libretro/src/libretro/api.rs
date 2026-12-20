@@ -4,11 +4,16 @@ use std::ffi::{c_char, c_void, CStr};
 use std::os::raw::{c_int, c_uint};
 use std::sync::Mutex;
 
-use jraemu_core::{JraMachine, JraPackage};
+use jraemu_core::{InputState, JraKey, JraMachine, JraPackage};
 
 use super::constants::*;
 use super::logger;
 use super::types::*;
+
+/// Per-guest-key held state indexed by [`JraKey::code`].
+type KeyStates = [bool; JraKey::ALL.len()];
+
+const ANALOG_DEADZONE: i16 = 0x4000;
 
 struct Core {
     machine: JraMachine,
@@ -65,6 +70,255 @@ unsafe fn cstr(ptr: *const c_char) -> String {
         String::new()
     } else {
         CStr::from_ptr(ptr).to_string_lossy().into_owned()
+    }
+}
+
+/// Writes all 19 guest key states into the machine each frame so held keys
+/// stay down and releases propagate as edges.
+fn apply_key_states(input: &mut InputState, states: &KeyStates) {
+    for key in JraKey::ALL {
+        input.set(key, states[key.code() as usize]);
+    }
+}
+
+/// Maps RetroPad buttons and analog sticks onto guest key states.
+///
+/// The layout mirrors the standalone gamepad mapper one-to-one: D-pad and
+/// sticks move, A/B/Start confirm, X plus L is the left soft key, Y plus R is
+/// the right soft key, L2 fires `*`, R2 fires `#`, and holding Select turns
+/// the pad into a numeric keypad.
+fn pad_key_states(is_pressed: impl Fn(u32) -> bool, analog: impl Fn(u32, u32) -> i16) -> KeyStates {
+    let mut states = [false; JraKey::ALL.len()];
+    let mut press = |key: JraKey| {
+        states[key.code() as usize] = true;
+    };
+
+    // libretro analog axes report +Y downwards; the guest D-pad does not.
+    let stick_up = analog(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y)
+        < -ANALOG_DEADZONE
+        || analog(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y) < -ANALOG_DEADZONE;
+    let stick_down = analog(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y)
+        > ANALOG_DEADZONE
+        || analog(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y) > ANALOG_DEADZONE;
+    let stick_left = analog(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X)
+        < -ANALOG_DEADZONE
+        || analog(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X) < -ANALOG_DEADZONE;
+    let stick_right = analog(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X)
+        > ANALOG_DEADZONE
+        || analog(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X) > ANALOG_DEADZONE;
+
+    let up = is_pressed(RETRO_DEVICE_ID_JOYPAD_UP) || stick_up;
+    let down = is_pressed(RETRO_DEVICE_ID_JOYPAD_DOWN) || stick_down;
+    let left = is_pressed(RETRO_DEVICE_ID_JOYPAD_LEFT) || stick_left;
+    let right = is_pressed(RETRO_DEVICE_ID_JOYPAD_RIGHT) || stick_right;
+
+    // Number layer: directions are 1-4 (up, down, left, right), face buttons
+    // are 5-8 (A, B, X, Y), Start is 9, and either shoulder is 0. Select
+    // suppresses the normal pad keys while held and sends nothing alone.
+    if is_pressed(RETRO_DEVICE_ID_JOYPAD_SELECT) {
+        if up {
+            press(JraKey::Digits(1));
+        }
+        if down {
+            press(JraKey::Digits(2));
+        }
+        if left {
+            press(JraKey::Digits(3));
+        }
+        if right {
+            press(JraKey::Digits(4));
+        }
+        if is_pressed(RETRO_DEVICE_ID_JOYPAD_A) {
+            press(JraKey::Digits(5));
+        }
+        if is_pressed(RETRO_DEVICE_ID_JOYPAD_B) {
+            press(JraKey::Digits(6));
+        }
+        if is_pressed(RETRO_DEVICE_ID_JOYPAD_X) {
+            press(JraKey::Digits(7));
+        }
+        if is_pressed(RETRO_DEVICE_ID_JOYPAD_Y) {
+            press(JraKey::Digits(8));
+        }
+        if is_pressed(RETRO_DEVICE_ID_JOYPAD_START) {
+            press(JraKey::Digits(9));
+        }
+        if is_pressed(RETRO_DEVICE_ID_JOYPAD_L) || is_pressed(RETRO_DEVICE_ID_JOYPAD_R) {
+            press(JraKey::Digits(0));
+        }
+        return states;
+    }
+
+    if up {
+        press(JraKey::Up);
+    }
+    if down {
+        press(JraKey::Down);
+    }
+    if left {
+        press(JraKey::Left);
+    }
+    if right {
+        press(JraKey::Right);
+    }
+    // A/B/Start all confirm.
+    if is_pressed(RETRO_DEVICE_ID_JOYPAD_A)
+        || is_pressed(RETRO_DEVICE_ID_JOYPAD_B)
+        || is_pressed(RETRO_DEVICE_ID_JOYPAD_START)
+    {
+        press(JraKey::Ok);
+    }
+    // X plus the left shoulder duplicate the left soft key.
+    if is_pressed(RETRO_DEVICE_ID_JOYPAD_X) || is_pressed(RETRO_DEVICE_ID_JOYPAD_L) {
+        press(JraKey::LeftSoft);
+    }
+    // Y plus the right shoulder duplicate the right soft key.
+    if is_pressed(RETRO_DEVICE_ID_JOYPAD_Y) || is_pressed(RETRO_DEVICE_ID_JOYPAD_R) {
+        press(JraKey::RightSoft);
+    }
+    if is_pressed(RETRO_DEVICE_ID_JOYPAD_L2) {
+        press(JraKey::Star);
+    }
+    if is_pressed(RETRO_DEVICE_ID_JOYPAD_R2) {
+        press(JraKey::Hash);
+    }
+    states
+}
+
+/// Maps a polled keyboard onto guest key states.
+fn keyboard_key_states(is_pressed: impl Fn(u32) -> bool) -> KeyStates {
+    let mut states = [false; JraKey::ALL.len()];
+    let mut press = |key: JraKey| {
+        states[key.code() as usize] = true;
+    };
+
+    if is_pressed(RETROK_UP) {
+        press(JraKey::Up);
+    }
+    if is_pressed(RETROK_DOWN) {
+        press(JraKey::Down);
+    }
+    if is_pressed(RETROK_LEFT) {
+        press(JraKey::Left);
+    }
+    if is_pressed(RETROK_RIGHT) {
+        press(JraKey::Right);
+    }
+    if is_pressed(RETROK_RETURN) || is_pressed(RETROK_KP_ENTER) {
+        press(JraKey::Ok);
+    }
+    if is_pressed(RETROK_Z) {
+        press(JraKey::LeftSoft);
+    }
+    if is_pressed(RETROK_X) {
+        press(JraKey::RightSoft);
+    }
+    for digit in 0..=9u32 {
+        if is_pressed(RETROK_0 + digit) {
+            press(JraKey::Digits(digit as u8));
+        }
+    }
+    if is_pressed(RETROK_ASTERISK) {
+        press(JraKey::Star);
+    }
+    if is_pressed(RETROK_HASH) {
+        press(JraKey::Hash);
+    }
+    states
+}
+
+/// Combines pad and keyboard sources as a logical OR per guest key.
+fn combined_key_states(
+    pad: impl Fn(u32) -> bool,
+    analog: impl Fn(u32, u32) -> i16,
+    keyboard: impl Fn(u32) -> bool,
+) -> KeyStates {
+    let mut states = pad_key_states(pad, analog);
+    let keys = keyboard_key_states(keyboard);
+    for (state, key) in states.iter_mut().zip(keys) {
+        *state |= key;
+    }
+    states
+}
+
+/// Polls the frontend and writes the current guest key states into the machine.
+fn update_input(core: &mut Core) {
+    if let Some(poll) = core.input_poll {
+        // Safety: `poll` is the frontend callback installed through
+        // `retro_set_input_poll`.
+        unsafe { poll() };
+    }
+    let states = match core.input_state {
+        Some(read) => {
+            let pad = |id| {
+                // Safety: `read` is the frontend callback installed through
+                // `retro_set_input_state`.
+                unsafe { read(0, RETRO_DEVICE_JOYPAD, 0, id) != 0 }
+            };
+            let analog = |index, id| {
+                // Safety: same callback, queried with the analog device.
+                unsafe { read(0, RETRO_DEVICE_ANALOG, index, id) }
+            };
+            let keyboard = |key| {
+                // Safety: same callback, queried with the keyboard device.
+                unsafe { read(0, RETRO_DEVICE_KEYBOARD, 0, key) != 0 }
+            };
+            combined_key_states(pad, analog, keyboard)
+        }
+        None => [false; JraKey::ALL.len()],
+    };
+    apply_key_states(&mut core.machine.input, &states);
+}
+
+fn input_descriptors() -> [retro_input_descriptor; 15] {
+    let pad = |id: u32, description: &'static CStr| retro_input_descriptor {
+        port: 0,
+        device: RETRO_DEVICE_JOYPAD,
+        index: 0,
+        id,
+        description: description.as_ptr(),
+    };
+    [
+        pad(RETRO_DEVICE_ID_JOYPAD_UP, c"D-Pad Up"),
+        pad(RETRO_DEVICE_ID_JOYPAD_DOWN, c"D-Pad Down"),
+        pad(RETRO_DEVICE_ID_JOYPAD_LEFT, c"D-Pad Left"),
+        pad(RETRO_DEVICE_ID_JOYPAD_RIGHT, c"D-Pad Right"),
+        pad(RETRO_DEVICE_ID_JOYPAD_A, c"OK / Confirm"),
+        pad(RETRO_DEVICE_ID_JOYPAD_B, c"OK / Confirm"),
+        pad(RETRO_DEVICE_ID_JOYPAD_X, c"Left soft key"),
+        pad(RETRO_DEVICE_ID_JOYPAD_Y, c"Right soft key"),
+        pad(RETRO_DEVICE_ID_JOYPAD_START, c"OK / Confirm"),
+        pad(RETRO_DEVICE_ID_JOYPAD_SELECT, c"Number layer (hold)"),
+        pad(
+            RETRO_DEVICE_ID_JOYPAD_L,
+            c"Left soft key / digit 0 (with Select)",
+        ),
+        pad(
+            RETRO_DEVICE_ID_JOYPAD_R,
+            c"Right soft key / digit 0 (with Select)",
+        ),
+        pad(RETRO_DEVICE_ID_JOYPAD_L2, c"Star (*) key"),
+        pad(RETRO_DEVICE_ID_JOYPAD_R2, c"Hash (#) key"),
+        retro_input_descriptor {
+            port: 0,
+            device: RETRO_DEVICE_NONE,
+            index: 0,
+            id: 0,
+            description: std::ptr::null(),
+        },
+    ]
+}
+
+fn register_input_descriptors(environ: retro_environment_t) {
+    let descriptors: &'static mut [retro_input_descriptor] =
+        Box::leak(Box::new(input_descriptors()));
+    // Safety: `environ` is the frontend environment callback; the table is
+    // null-terminated and kept alive for the process lifetime.
+    unsafe {
+        environ(
+            RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS,
+            descriptors.as_mut_ptr() as *mut c_void,
+        );
     }
 }
 
@@ -189,6 +443,10 @@ pub unsafe extern "C" fn retro_load_game(game: *const retro_game_info) -> bool {
                 log::error!("failed to load application: {e}");
                 return false;
             }
+            if let Err(e) = c.machine.boot(5_000_000) {
+                log::error!("failed to boot application: {e}");
+                return false;
+            }
             log::info!("loaded: {}", c.machine.name);
 
             // Request XRGB8888 pixel format from the frontend.
@@ -198,6 +456,7 @@ pub unsafe extern "C" fn retro_load_game(game: *const retro_game_info) -> bool {
                     RETRO_ENVIRONMENT_SET_PIXEL_FORMAT,
                     &mut format as *mut _ as *mut c_void,
                 );
+                register_input_descriptors(environ);
             }
 
             c.frame = c.machine.frame_pixels();
@@ -235,11 +494,10 @@ pub extern "C" fn retro_reset() {
 pub unsafe extern "C" fn retro_run() {
     guard((), || {
         with_core(|c| {
-            if let Some(poll) = c.input_poll {
-                poll();
+            update_input(c);
+            if let Err(error) = c.machine.run_frame(5_000_000) {
+                log::error!("frame failed: {error}");
             }
-            // Guest execution is not implemented; still advance deterministic state.
-            let _ = c.machine.run_frame(5_000_000);
             c.frame = c.machine.frame_pixels();
 
             if let Some(refresh) = c.video_refresh {
@@ -304,4 +562,233 @@ pub extern "C" fn retro_get_memory_data(_id: c_uint) -> *mut c_void {
 #[no_mangle]
 pub extern "C" fn retro_get_memory_size(_id: c_uint) -> usize {
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pressed(states: &KeyStates) -> Vec<JraKey> {
+        JraKey::ALL
+            .into_iter()
+            .filter(|key| states[key.code() as usize])
+            .collect()
+    }
+
+    fn no_pad(_id: u32) -> bool {
+        false
+    }
+
+    fn zero_analog(_index: u32, _id: u32) -> i16 {
+        0
+    }
+
+    fn no_key(_key: u32) -> bool {
+        false
+    }
+
+    fn pad_only(is_pressed: impl Fn(u32) -> bool) -> KeyStates {
+        pad_key_states(is_pressed, zero_analog)
+    }
+
+    fn keyboard_only(is_pressed: impl Fn(u32) -> bool) -> KeyStates {
+        keyboard_key_states(is_pressed)
+    }
+
+    #[test]
+    fn keyboard_maps_default_keys() {
+        for (keysym, guest) in [
+            (RETROK_UP, JraKey::Up),
+            (RETROK_DOWN, JraKey::Down),
+            (RETROK_LEFT, JraKey::Left),
+            (RETROK_RIGHT, JraKey::Right),
+            (RETROK_RETURN, JraKey::Ok),
+            (RETROK_KP_ENTER, JraKey::Ok),
+            (RETROK_Z, JraKey::LeftSoft),
+            (RETROK_X, JraKey::RightSoft),
+            (RETROK_ASTERISK, JraKey::Star),
+            (RETROK_HASH, JraKey::Hash),
+        ] {
+            assert_eq!(
+                pressed(&keyboard_only(|key| key == keysym)),
+                [guest],
+                "keysym {keysym} should map to {guest:?}"
+            );
+        }
+        for digit in 0..=9u32 {
+            assert_eq!(
+                pressed(&keyboard_only(|key| key == RETROK_0 + digit)),
+                [JraKey::Digits(digit as u8)]
+            );
+        }
+    }
+
+    #[test]
+    fn keyboard_covers_every_guest_key() {
+        let keysyms = [
+            RETROK_UP,
+            RETROK_DOWN,
+            RETROK_LEFT,
+            RETROK_RIGHT,
+            RETROK_RETURN,
+            RETROK_KP_ENTER,
+            RETROK_Z,
+            RETROK_X,
+            RETROK_ASTERISK,
+            RETROK_HASH,
+        ]
+        .into_iter()
+        .chain((0..=9u32).map(|digit| RETROK_0 + digit));
+        let mut reached = [false; JraKey::ALL.len()];
+        for keysym in keysyms {
+            let states = keyboard_only(|key| key == keysym);
+            for (reached, pressed) in reached.iter_mut().zip(states) {
+                *reached |= pressed;
+            }
+        }
+        assert!(reached.into_iter().all(|present| present));
+    }
+
+    #[test]
+    fn pad_maps_directions_face_buttons_and_triggers() {
+        for (id, guest) in [
+            (RETRO_DEVICE_ID_JOYPAD_UP, JraKey::Up),
+            (RETRO_DEVICE_ID_JOYPAD_DOWN, JraKey::Down),
+            (RETRO_DEVICE_ID_JOYPAD_LEFT, JraKey::Left),
+            (RETRO_DEVICE_ID_JOYPAD_RIGHT, JraKey::Right),
+            (RETRO_DEVICE_ID_JOYPAD_A, JraKey::Ok),
+            (RETRO_DEVICE_ID_JOYPAD_B, JraKey::Ok),
+            (RETRO_DEVICE_ID_JOYPAD_START, JraKey::Ok),
+            (RETRO_DEVICE_ID_JOYPAD_X, JraKey::LeftSoft),
+            (RETRO_DEVICE_ID_JOYPAD_L, JraKey::LeftSoft),
+            (RETRO_DEVICE_ID_JOYPAD_Y, JraKey::RightSoft),
+            (RETRO_DEVICE_ID_JOYPAD_R, JraKey::RightSoft),
+            (RETRO_DEVICE_ID_JOYPAD_L2, JraKey::Star),
+            (RETRO_DEVICE_ID_JOYPAD_R2, JraKey::Hash),
+        ] {
+            assert_eq!(
+                pressed(&pad_only(|pressed_id| pressed_id == id)),
+                [guest],
+                "pad button {id} should map to {guest:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pad_analog_sticks_use_libretro_y_axis() {
+        let states = pad_key_states(no_pad, |index, id| {
+            if index == RETRO_DEVICE_INDEX_ANALOG_LEFT && id == RETRO_DEVICE_ID_ANALOG_Y {
+                -0x5000
+            } else if index == RETRO_DEVICE_INDEX_ANALOG_RIGHT && id == RETRO_DEVICE_ID_ANALOG_X {
+                0x5000
+            } else {
+                0
+            }
+        });
+        assert_eq!(pressed(&states), [JraKey::Up, JraKey::Right]);
+    }
+
+    #[test]
+    fn pad_number_layer_maps_digits_and_hides_normal_keys() {
+        let layer = |id: u32| id == RETRO_DEVICE_ID_JOYPAD_SELECT;
+        for (id, digit) in [
+            (RETRO_DEVICE_ID_JOYPAD_UP, 1),
+            (RETRO_DEVICE_ID_JOYPAD_DOWN, 2),
+            (RETRO_DEVICE_ID_JOYPAD_LEFT, 3),
+            (RETRO_DEVICE_ID_JOYPAD_RIGHT, 4),
+            (RETRO_DEVICE_ID_JOYPAD_A, 5),
+            (RETRO_DEVICE_ID_JOYPAD_B, 6),
+            (RETRO_DEVICE_ID_JOYPAD_X, 7),
+            (RETRO_DEVICE_ID_JOYPAD_Y, 8),
+            (RETRO_DEVICE_ID_JOYPAD_START, 9),
+            (RETRO_DEVICE_ID_JOYPAD_L, 0),
+            (RETRO_DEVICE_ID_JOYPAD_R, 0),
+        ] {
+            assert_eq!(
+                pressed(&pad_only(|pressed_id| layer(pressed_id) || pressed_id == id)),
+                [JraKey::Digits(digit)],
+                "Select + pad button {id} should map to digit {digit}"
+            );
+        }
+        // Select alone sends nothing, and normal keys are suppressed while held.
+        assert!(pressed(&pad_only(layer)).is_empty());
+        assert_eq!(
+            pressed(&pad_only(|id| layer(id) || id == RETRO_DEVICE_ID_JOYPAD_X)),
+            [JraKey::Digits(7)]
+        );
+    }
+
+    #[test]
+    fn pad_covers_every_guest_key() {
+        let buttons = [
+            RETRO_DEVICE_ID_JOYPAD_UP,
+            RETRO_DEVICE_ID_JOYPAD_DOWN,
+            RETRO_DEVICE_ID_JOYPAD_LEFT,
+            RETRO_DEVICE_ID_JOYPAD_RIGHT,
+            RETRO_DEVICE_ID_JOYPAD_A,
+            RETRO_DEVICE_ID_JOYPAD_B,
+            RETRO_DEVICE_ID_JOYPAD_X,
+            RETRO_DEVICE_ID_JOYPAD_Y,
+            RETRO_DEVICE_ID_JOYPAD_START,
+            RETRO_DEVICE_ID_JOYPAD_SELECT,
+            RETRO_DEVICE_ID_JOYPAD_L,
+            RETRO_DEVICE_ID_JOYPAD_R,
+            RETRO_DEVICE_ID_JOYPAD_L2,
+            RETRO_DEVICE_ID_JOYPAD_R2,
+        ];
+        let mut reached = [false; JraKey::ALL.len()];
+        for button in buttons {
+            for states in [
+                pad_only(|id| id == button),
+                pad_only(|id| id == RETRO_DEVICE_ID_JOYPAD_SELECT || id == button),
+            ] {
+                for (reached, pressed) in reached.iter_mut().zip(states) {
+                    *reached |= pressed;
+                }
+            }
+        }
+        assert!(reached.into_iter().all(|present| present));
+    }
+
+    #[test]
+    fn combined_merges_pad_and_keyboard_per_key() {
+        let states = combined_key_states(
+            |id| id == RETRO_DEVICE_ID_JOYPAD_A,
+            zero_analog,
+            |key| key == RETROK_Z || key == RETROK_3,
+        );
+        assert_eq!(
+            pressed(&states),
+            [JraKey::Ok, JraKey::LeftSoft, JraKey::Digits(3)]
+        );
+        assert!(pressed(&combined_key_states(no_pad, zero_analog, no_key)).is_empty());
+    }
+
+    #[test]
+    fn input_descriptors_are_null_terminated() {
+        let descriptors = input_descriptors();
+        assert_eq!(descriptors.len(), 15);
+        let terminator = descriptors.last().unwrap();
+        assert_eq!(terminator.device, RETRO_DEVICE_NONE);
+        assert!(terminator.description.is_null());
+        assert_eq!(descriptors[0].id, RETRO_DEVICE_ID_JOYPAD_UP);
+        assert_eq!(descriptors[0].device, RETRO_DEVICE_JOYPAD);
+    }
+
+    #[test]
+    fn applying_states_tracks_holds_and_releases() {
+        let mut input = InputState::default();
+        let mut states = [false; JraKey::ALL.len()];
+        states[JraKey::Ok.code() as usize] = true;
+        apply_key_states(&mut input, &states);
+        assert!(input.is_down(JraKey::Ok));
+        assert!(input.was_pressed(JraKey::Ok));
+        input.end_frame();
+        apply_key_states(&mut input, &states);
+        assert!(input.is_down(JraKey::Ok));
+        assert!(!input.was_pressed(JraKey::Ok));
+        states[JraKey::Ok.code() as usize] = false;
+        apply_key_states(&mut input, &states);
+        assert!(!input.is_down(JraKey::Ok));
+    }
 }

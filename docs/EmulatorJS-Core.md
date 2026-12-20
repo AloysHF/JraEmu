@@ -7,9 +7,9 @@ compiled for `wasm32-unknown-emscripten`, linked against the
 that an EmulatorJS page loads at runtime.
 
 > **Status: experimental pipeline.** The wasm core shares the libretro core's
-> current behaviour: it loads `.jra` package metadata and presents a frame, but
-> does not yet boot the native runtime. Browser playback becomes functional
-> when the libretro runtime integration lands.
+> behaviour: it loads `.jra` packages, boots the native runtime, presents frames
+> and forwards RetroPad/keyboard input. Browser playback remains experimental
+> and the wasm bundle has not been verified in a browser yet.
 
 ## Project player
 

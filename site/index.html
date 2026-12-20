@@ -255,7 +255,7 @@
           <ol>
             <li data-i18n="qs.r1">构建 libretro 核心并放入 cores/，info 文件放入 info/</li>
             <li><code>cargo build --release -p jraemu-libretro</code></li>
-            <li data-i18n="qs.r3">当前核心加载元数据并输出画面，原生运行时仍在接入</li>
+            <li data-i18n="qs.r3">核心启动原生运行时并转发 RetroPad / 键盘输入，指针与即时存档仍在完善</li>
           </ol>
         </article>
         <article class="qs-card">
@@ -268,7 +268,7 @@
         </article>
       </div>
       <p class="qs-note" data-i18n="qs.note">
-        说明：当前版本 0.1.0 的 libretro 核心只加载 .jra 包元数据并呈现帧缓冲，尚未在 retro_run 中启动原生运行时；桌面无头工具与独立前端可以运行已验证的标题。模拟器不随仓库分发任何游戏文件，请使用自己合法持有的 .jra 包。
+        说明：当前版本 0.1.0 的 libretro 核心可启动原生运行时、呈现游戏画面，并转发 RetroPad 与键盘输入；浏览器构建仍为实验性，指针输入与即时存档尚未实现。模拟器不随仓库分发任何游戏文件，请使用自己合法持有的 .jra 包。
       </p>
     </div>
   </section>

@@ -1,10 +1,10 @@
 # RetroArch Core
 
 JraEmu ships a libretro core (`jraemu_libretro`). The core implements the
-libretro ABI and loads `.jra` packages, but the current 0.1.0 build only loads
-package metadata and presents the frame buffer: `retro_run` does not yet boot
-the native runtime. The standalone and headless harnesses are the working way
-to run applications today.
+libretro ABI, loads `.jra` packages, boots the native runtime in
+`retro_load_game`, presents guest frames, and forwards RetroPad, analog stick
+and keyboard input in `retro_run`. Live save states, pointer input and audio
+output are not implemented yet.
 
 ## Building
 
@@ -43,18 +43,35 @@ See [PS Vita Libretro Core](PSV-Libretro-Core.md) for the Vita VPK.
 
 ## Controls
 
-The RetroPad mapping below is the intended layout for when input forwarding is
-wired; keypad state is not yet read by `retro_run`.
+The core reads the RetroPad (with analog sticks) and the keyboard each frame.
 
 | RetroPad | Guest key |
 |---|---|
-| D-pad | Direction keys |
-| A / Start | OK / confirm |
-| B | Right soft key |
-| X | Left soft key |
-| Y | `#` |
-| Select | `*` |
-| L / R | Digits layer |
+| D-pad, left/right sticks | D-pad up / down / left / right |
+| A, B, Start | OK / confirm |
+| X, L | Left soft key |
+| Y, R | Right soft key |
+| L2 | `*` |
+| R2 | `#` |
+| Hold Select + D-pad/sticks | Digits 1–4 (up, down, left, right) |
+| Hold Select + A / B / X / Y | Digits 5 / 6 / 7 / 8 |
+| Hold Select + Start | Digit 9 |
+| Hold Select + L / R | Digit 0 |
+
+Select is a pure modifier: while held, the normal pad keys are suppressed and
+the face buttons produce digits instead. The input descriptors registered with
+the frontend expose the same layout.
+
+Keyboard input is polled through `RETRO_DEVICE_KEYBOARD`:
+
+| Host key | Guest key |
+|---|---|
+| Arrow keys | D-pad up / down / left / right |
+| Enter, Numpad Enter | OK / confirm |
+| Z / X | Left / right soft keys |
+| 0–9 | Number keys |
+| `*` | `*` |
+| `#` | `#` |
 
 ## Core options
 
@@ -73,8 +90,8 @@ restore while a native runtime is active.
 | Capability | Current 0.1.0 behaviour |
 |---|---|
 | Load `.jra` package | Yes; metadata and screen geometry (240×320, 30 fps) |
-| Present frame | Yes; XRGB8888 buffer, blank until runtime boot is wired |
-| Guest execution | Pending: `retro_run` calls `run_frame` without booting |
-| Input forwarding | Pending: `retro_input_poll` is called, results are unused |
+| Present frame | Yes; XRGB8888 buffer driven by the native runtime |
+| Guest execution | Yes: `retro_load_game` boots the runtime; `retro_run` advances frames |
+| Input forwarding | Yes: RetroPad, analog sticks and keyboard; pointer input pending |
 | Live save states | Pending: rejected while the native runtime is active |
 | Audio | Pending: silent |

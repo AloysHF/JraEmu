@@ -190,13 +190,13 @@
     },
     "qs.r1": { zh: "构建 libretro 核心并放入 cores/，info 文件放入 info/", en: "Build the libretro core into cores/ and put the info file in info/" },
     "qs.r3": {
-      zh: "当前核心加载元数据并输出画面，原生运行时仍在接入",
-      en: "The current core loads metadata and presents a frame; native runtime integration is still in progress"
+      zh: "核心启动原生运行时并转发 RetroPad / 键盘输入，指针与即时存档仍在完善",
+      en: "The core boots the native runtime and forwards RetroPad / keyboard input; pointer input and live save states are still in progress"
     },
     "qs.build": { zh: "从源码构建", en: "Build from Source" },
     "qs.note": {
-      zh: "说明：当前版本 0.1.0 的 libretro 核心只加载 .jra 包元数据并呈现帧缓冲，尚未在 retro_run 中启动原生运行时；桌面无头工具与独立前端可以运行已验证的标题。模拟器不随仓库分发任何游戏文件，请使用自己合法持有的 .jra 包。",
-      en: "Note: the 0.1.0 libretro core only loads .jra package metadata and presents a frame buffer; it does not boot the native runtime in retro_run yet. The headless tools and standalone frontend run the verified titles today. No game files are distributed with this repository — use .jra packages you legally own."
+      zh: "说明：当前版本 0.1.0 的 libretro 核心可启动原生运行时、呈现游戏画面，并转发 RetroPad 与键盘输入；浏览器构建仍为实验性，指针输入与即时存档尚未实现。模拟器不随仓库分发任何游戏文件，请使用自己合法持有的 .jra 包。",
+      en: "Note: the 0.1.0 libretro core boots the native runtime, presents guest frames and forwards RetroPad and keyboard input; the browser build remains experimental, and pointer input and live save states are not implemented yet. No game files are distributed with this repository — use .jra packages you legally own."
     },
     "footer.desc": { zh: "用 Rust 编写的 MTK apple/JRA 功能机应用模拟器", en: "A Rust emulator for MTK apple/JRA feature-phone applications" },
     "footer.project": { zh: "项目", en: "Project" },

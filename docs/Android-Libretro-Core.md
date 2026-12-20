@@ -3,8 +3,9 @@
 The JraEmu libretro core can be built for Android so it loads in
 Android RetroArch-based frontends.
 
-> **Status: experimental.** The core loads `.jra` package metadata and
-> presents a frame, but does not boot the native runtime yet; see
+> **Status: experimental.** The core loads `.jra` packages, boots the native
+> runtime, presents frames and forwards RetroPad/keyboard input; pointer input
+> and live save states are still pending. See
 > [RetroArch Core](RetroArch-Core.md) and [Game Compatibility](Game-Compatibility.md).
 
 ## Install in RetroArch on Android

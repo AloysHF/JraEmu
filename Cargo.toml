@@ -31,6 +31,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }  # .jr
 image = { version = "0.25", default-features = false, features = ["png"] }  # PNG asset decoding
 clap = { version = "4", features = ["derive"] }  # CLI argument parsing (standalone)
 minifb = "0.29"           # Window creation and pixel rendering (standalone)
+gilrs = "0.11"            # Physical gamepad polling (standalone)
 env_logger = "0.11"       # Log output to stderr (standalone)
 
 [profile.release]

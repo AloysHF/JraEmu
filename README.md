@@ -35,10 +35,10 @@ Save-state envelopes use the `JRASTAT` magic.
 > several system applications and games; scripted keypad input reaches menus
 > and in-level screens on verified titles. The [compatibility
 > list](docs/Game-Compatibility.md) records the tested packages, input
-> schedules and known limitations. The libretro core currently loads package
-> metadata and presents a blank frame only — it does not boot the native
-> runtime yet, and the EmulatorJS build inherits that limitation. Audio output
-> and network services are not implemented.
+> schedules and known limitations. The standalone window and the libretro core
+> both drive the native runtime and accept keyboard and RetroPad input; the
+> browser/EmulatorJS build inherits the core but remains experimental. Audio
+> output and network services are not implemented.
 
 ## Features
 
@@ -68,12 +68,14 @@ Save-state envelopes use the `JRASTAT` magic.
   substitute glyphs, and full-screen presentation at 240×320 (plus 240×400 and
   176×220 variants)
 - **Standalone frontend** — the `jraemu` binary opens a scaled minifb window at
-  30 fps and offers package inspection, headless frame stepping and PNG capture
+  30 fps, maps host keyboard and physical gamepad input onto the 19-key phone
+  keypad, and offers package inspection, headless frame stepping and PNG capture
 - **Headless harness and tools** — `jra_info`, `jra_extract` and `jra_headless`
   with deterministic `--press FRAME:KEY` schedules and PNG screenshots
 - **Libretro ABI and packaging** — full `retro_*` entry points, package
-  loading, XRGB8888 frame presentation, core metadata, Android descriptor and
-  the Switch libnx feature gate
+  loading, native runtime boot, RetroPad/analog stick and keyboard input
+  forwarding, XRGB8888 frame presentation, core metadata, Android descriptor
+  and the Switch libnx feature gate
 - **EmulatorJS pipeline** — `scripts/build-emulatorjs-core.sh` links the wasm
   staticlib into the EmulatorJS/RetroArch fork and packages the `.data` bundle
 - **Cross-platform builds** — Windows, Linux, macOS, Android, iOS, webOS,
@@ -81,12 +83,12 @@ Save-state envelopes use the `JRASTAT` magic.
 
 ### Planned (Roadmap)
 
-- **Libretro runtime integration** — boot the native runtime inside
-  `retro_run`, forward RetroPad and pointer input, and allow live save states
-- **Browser playback** — ship a playable JraEmu core bundle through the Pages
-  workflow once the libretro runtime is wired
-- **Standalone interaction** — keyboard mapping into the window loop and the
-  optional virtual keypad dock
+- **Libretro completeness** — pointer input and live save states; the native
+  runtime boot and RetroPad/keyboard forwarding are implemented
+- **Browser verification** — validate the EmulatorJS/WASM bundle now that the
+  libretro core boots the runtime
+- **Standalone virtual keypad** — the optional on-screen keypad dock (keyboard
+  and physical gamepad controls are implemented)
 - **Guest file persistence** — host-backed save files and content-bound
   in-runtime save states
 - **Audio** — `IMedia` playback state exists, but no PCM/MIDI output is mixed
@@ -108,9 +110,13 @@ The guest framebuffer is scaled by `--scale` (integer, default 1) and updated
 at 30 fps. Press **Escape** or close the window to exit. `--screen WIDTHxHEIGHT`
 overrides the detected panel size (default 240×320).
 
-The window currently presents frames only: host keyboard input and
-`--virtual-keypad` are not wired into the loop yet. Use the headless harness
-below for deterministic scripted input.
+The window maps the host keyboard and a connected physical gamepad onto the
+guest keypad. Arrow keys move, Enter confirms, Z/X are the left/right soft
+keys, the number row drives 0-9, numpad `*` is `*` and numpad `/` is `#`; see
+[Standalone Emulator](docs/Standalone-Emulator.md#controls) for the complete
+keyboard and RetroPad layout, including the gamepad number layer.
+`--virtual-keypad` is still reserved for a future on-screen keypad dock; use
+the headless harness below for scripted input.
 
 ### Package Inspection and Headless Runs
 
@@ -140,9 +146,9 @@ Build the libretro core and place `jraemu_libretro.<ext>` in RetroArch's
 Core](docs/RetroArch-Core.md)). The install path is read from
 `RETRO_ARCH_HOME`; it is never hardcoded.
 
-> The current libretro frontend loads a `.jra` package, reports geometry and
-> presents a frame, but does not yet boot the native runtime. Use the
-> standalone headless harness to run applications today.
+> The libretro core boots the native runtime, presents guest frames and
+> forwards RetroPad, analog stick and keyboard input. See [RetroArch
+> Core](docs/RetroArch-Core.md) for the controls and current limits.
 
 ### Browser (EmulatorJS)
 
@@ -150,7 +156,8 @@ Core](docs/RetroArch-Core.md)). The install path is read from
 (see [EmulatorJS Core](docs/EmulatorJS-Core.md)). The player expects an
 EmulatorJS runtime under `site/data/`, which the Pages workflow fetches
 together with the nightly `jraemu-emulatorjs.zip` bundle. Browser playback
-remains experimental until the runtime is wired into the libretro core.
+remains experimental: the core now boots the runtime and forwards RetroPad and
+keyboard input, but the wasm bundle has not been verified in a browser.
 
 ## Building
 

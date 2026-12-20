@@ -16,6 +16,32 @@ pub enum JraKey {
 }
 
 impl JraKey {
+    /// All 19 guest keys in [`JraKey::code`] order.
+    ///
+    /// Frontends write every entry each frame so held keys stay down and
+    /// released keys propagate as edges.
+    pub const ALL: [Self; 19] = [
+        Self::Up,
+        Self::Down,
+        Self::Left,
+        Self::Right,
+        Self::Ok,
+        Self::LeftSoft,
+        Self::RightSoft,
+        Self::Star,
+        Self::Hash,
+        Self::Digits(0),
+        Self::Digits(1),
+        Self::Digits(2),
+        Self::Digits(3),
+        Self::Digits(4),
+        Self::Digits(5),
+        Self::Digits(6),
+        Self::Digits(7),
+        Self::Digits(8),
+        Self::Digits(9),
+    ];
+
     /// Parses a key name used by CLI `--press` and libretro mappings.
     pub fn from_name(name: &str) -> Option<Self> {
         let key = match name.to_ascii_lowercase().as_str() {
@@ -98,6 +124,18 @@ mod tests {
         assert_eq!(JraKey::from_name("7"), Some(JraKey::Digits(7)));
         assert_eq!(JraKey::from_name("#"), Some(JraKey::Hash));
         assert_eq!(JraKey::from_name("nope"), None);
+    }
+
+    #[test]
+    fn all_keys_cover_every_code_once() {
+        let mut seen = [false; JraKey::ALL.len()];
+        for key in JraKey::ALL {
+            let code = key.code() as usize;
+            assert!(code < seen.len());
+            assert!(!seen[code], "duplicate code {code} for {key:?}");
+            seen[code] = true;
+        }
+        assert!(seen.into_iter().all(|present| present));
     }
 
     #[test]

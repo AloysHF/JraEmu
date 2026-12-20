@@ -26,19 +26,42 @@ The default panel is 240×320; `--screen WIDTHxHEIGHT` overrides it. Press
 **Escape** or close the window to exit. If the guest halts on an unsupported
 instruction or service call, the command exits with that error.
 
-> **Current limitation.** The window loop presents frames only. Host keyboard
-> input and `--virtual-keypad` are not wired yet; use `jra_headless` with
-> `--press` schedules for deterministic interaction.
+### Controls
 
-### Planned keyboard mapping
+The window maps host keyboard and a connected physical gamepad onto the
+guest's 19-key phone keypad. Both sources can be used at the same time.
 
 | Host key | Guest key |
 |---|---|
-| Arrow keys | D-pad |
-| Enter | OK / confirm |
+| Arrow keys | D-pad up / down / left / right |
+| Enter, Numpad Enter | OK / confirm |
 | Z / X | Left / right soft keys |
 | 0–9 | Number keys |
-| `*`, `#` | Star / pound (scripted name: `star`, `pound`) |
+| Numpad `*` | `*` |
+| Numpad `/` | `#` |
+
+Printable shifted digits are indistinguishable from the digit row in the
+window backend, so the number pad supplies `*` and `#`.
+
+Physical gamepads use the RetroPad layout, identical to the libretro core:
+
+| RetroPad | Guest key |
+|---|---|
+| D-pad, left/right sticks | D-pad up / down / left / right |
+| A, B, Start | OK / confirm |
+| X, L | Left soft key |
+| Y, R | Right soft key |
+| L2 | `*` |
+| R2 | `#` |
+| Hold Select + D-pad/sticks | Digits 1–4 (up, down, left, right) |
+| Hold Select + A / B / X / Y | Digits 5 / 6 / 7 / 8 |
+| Hold Select + Start | Digit 9 |
+| Hold Select + L / R | Digit 0 |
+
+Select is a pure modifier: while held, the normal pad keys are suppressed and
+the face buttons produce digits instead. `--virtual-keypad` is still reserved
+for a future on-screen keypad dock; use `jra_headless` with `--press` schedules
+for deterministic scripted input.
 
 ## Options
 

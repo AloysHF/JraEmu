@@ -6,6 +6,9 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use jraemu_core::{JraMachine, JraPackage, Resolution};
 
+mod gamepad;
+mod input;
+
 #[derive(Parser, Debug)]
 #[command(name = "jraemu", about = "MTK apple/JRA application emulator")]
 struct Args {
@@ -134,7 +137,12 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
     window.set_target_fps(30);
 
     let mut buffer = vec![0u32; w * h];
+    let mut gamepad = gamepad::GamepadMapper::new();
     while window.is_open() && !window.is_key_down(Key::Escape) {
+        let mut states = input::keyboard_states(|key| window.is_key_down(key));
+        gamepad.or_into(&mut states);
+        input::apply_states(&mut machine.input, &states);
+
         // Upscale the presented framebuffer by integer factor.
         let src = machine.frame_pixels();
         let sw = machine.screen.resolution.width;
