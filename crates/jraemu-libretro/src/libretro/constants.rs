@@ -23,6 +23,7 @@ pub const RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL: u32 = 54;
 pub const RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY: u32 = 55;
 pub const RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: u32 = 56;
 pub const RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION: u32 = 64;
+pub const RETRO_ENVIRONMENT_SET_GEOMETRY: u32 = 37;
 
 pub const RETRO_API_VERSION: u32 = 1;
 pub const AUDIO_SAMPLE_RATE: f64 = 48_000.0;
@@ -32,6 +33,10 @@ pub const RETRO_DEVICE_NONE: u32 = 0;
 pub const RETRO_DEVICE_JOYPAD: u32 = 1;
 pub const RETRO_DEVICE_KEYBOARD: u32 = 3;
 pub const RETRO_DEVICE_ANALOG: u32 = 5;
+pub const RETRO_DEVICE_POINTER: u32 = 6;
+pub const RETRO_DEVICE_ID_POINTER_X: u32 = 0;
+pub const RETRO_DEVICE_ID_POINTER_Y: u32 = 1;
+pub const RETRO_DEVICE_ID_POINTER_PRESSED: u32 = 2;
 
 // RetroPad button IDs, in libretro.h order.
 pub const RETRO_DEVICE_ID_JOYPAD_B: u32 = 0;
@@ -86,6 +91,10 @@ mod tests {
         assert_eq!(RETRO_DEVICE_JOYPAD, 1);
         assert_eq!(RETRO_DEVICE_KEYBOARD, 3);
         assert_eq!(RETRO_DEVICE_ANALOG, 5);
+        assert_eq!(RETRO_DEVICE_POINTER, 6);
+        assert_eq!(RETRO_DEVICE_ID_POINTER_X, 0);
+        assert_eq!(RETRO_DEVICE_ID_POINTER_Y, 1);
+        assert_eq!(RETRO_DEVICE_ID_POINTER_PRESSED, 2);
         assert_eq!(RETRO_DEVICE_ID_JOYPAD_B, 0);
         assert_eq!(RETRO_DEVICE_ID_JOYPAD_SELECT, 2);
         assert_eq!(RETRO_DEVICE_ID_JOYPAD_START, 3);

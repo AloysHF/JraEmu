@@ -2,9 +2,9 @@
 
 JraEmu ships a libretro core (`jraemu_libretro`). The core implements the
 libretro ABI, loads `.jra` packages, boots the native runtime in
-`retro_load_game`, presents guest frames, and forwards RetroPad, analog stick
-and keyboard input in `retro_run`. Live save states, pointer input and audio
-output are not implemented yet.
+`retro_load_game`, presents guest frames, and forwards RetroPad, analog stick,
+keyboard and virtual-keypad pointer input in `retro_run`. Live save states and
+audio output are not implemented yet.
 
 ## Building
 
@@ -73,10 +73,24 @@ Keyboard input is polled through `RETRO_DEVICE_KEYBOARD`:
 | `*` | `*` |
 | `#` | `#` |
 
+### Virtual keypad
+
+`Virtual Keypad` (`jraemu_virtual_keypad`, `disabled` default, `enabled`)
+appends the clickable 19-key phone keypad dock (`L`/`R`, D-pad, `OK`, `1`–`9`,
+`0`, `*`, `#`) below the guest screen and updates the reported geometry through
+`SET_GEOMETRY`. The pointer device on port 0 drives the dock: presses below
+the guest screen hold the hit key while pressed, and PRESSED/X/Y are polled
+each frame. JRA applications have no touchscreen, so pointer input on the
+guest area is ignored. The dock combines with RetroPad and keyboard states as
+a logical OR per guest key.
+
 ## Core options
 
-`jraemu_libretro.info` sets `core_options = "false"`. No behavior-affecting
-core options are exposed and audio output is silent.
+`jraemu_libretro.info` sets `core_options = "true"`.
+
+| Option | Key | Default | Values |
+|---|---|---|---|
+| `Virtual Keypad` | `jraemu_virtual_keypad` | `disabled` | `disabled`, `enabled` |
 
 ## Save states
 
@@ -92,6 +106,6 @@ restore while a native runtime is active.
 | Load `.jra` package | Yes; metadata and screen geometry (240×320, 30 fps) |
 | Present frame | Yes; XRGB8888 buffer driven by the native runtime |
 | Guest execution | Yes: `retro_load_game` boots the runtime; `retro_run` advances frames |
-| Input forwarding | Yes: RetroPad, analog sticks and keyboard; pointer input pending |
+| Input forwarding | Yes: RetroPad, analog sticks, keyboard and virtual-keypad pointer input |
 | Live save states | Pending: rejected while the native runtime is active |
 | Audio | Pending: silent |

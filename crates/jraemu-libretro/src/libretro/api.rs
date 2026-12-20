@@ -4,6 +4,7 @@ use std::ffi::{c_char, c_void, CStr};
 use std::os::raw::{c_int, c_uint};
 use std::sync::Mutex;
 
+use jraemu_core::virtual_keypad::{self, KeypadHold, Layout};
 use jraemu_core::{InputState, JraKey, JraMachine, JraPackage};
 
 use super::constants::*;
@@ -14,6 +15,7 @@ use super::types::*;
 type KeyStates = [bool; JraKey::ALL.len()];
 
 const ANALOG_DEADZONE: i16 = 0x4000;
+const OPTION_VIRTUAL_KEYPAD: &CStr = c"jraemu_virtual_keypad";
 
 struct Core {
     machine: JraMachine,
@@ -24,6 +26,9 @@ struct Core {
     input_state: Option<retro_input_state_t>,
     environ: Option<retro_environment_t>,
     frame: Vec<u32>,
+    virtual_keypad: bool,
+    keypad: KeypadHold,
+    presented_size: (u32, u32),
 }
 
 impl Core {
@@ -37,8 +42,104 @@ impl Core {
             input_state: None,
             environ: None,
             frame: Vec::new(),
+            virtual_keypad: false,
+            keypad: KeypadHold::new(),
+            presented_size: (0, 0),
         }
     }
+}
+
+/// Height of the presented canvas: the guest screen plus the keypad dock when
+/// enabled.
+fn presented_height(virtual_keypad: bool, width: u32, height: u32) -> u32 {
+    if virtual_keypad {
+        Layout::canvas_height(width, height)
+    } else {
+        height
+    }
+}
+
+fn game_geometry(virtual_keypad: bool, width: u32, height: u32) -> retro_game_geometry {
+    let presented = presented_height(virtual_keypad, width, height);
+    retro_game_geometry {
+        base_width: width,
+        base_height: presented,
+        max_width: width.max(480),
+        max_height: presented_height(true, width, height).max(height.max(800)),
+        aspect_ratio: width as f32 / presented as f32,
+    }
+}
+
+fn pointer_axis(value: i16, extent: u32) -> u32 {
+    let scaled = (i32::from(value) + 32767).max(0) as u32;
+    (scaled * extent / 65534).min(extent.saturating_sub(1))
+}
+
+fn set_core_options(environ: retro_environment_t) {
+    let mut variables = [
+        retro_variable {
+            key: OPTION_VIRTUAL_KEYPAD.as_ptr(),
+            value: c"Virtual Keypad; disabled|enabled".as_ptr(),
+        },
+        retro_variable {
+            key: std::ptr::null(),
+            value: std::ptr::null(),
+        },
+    ];
+    // Safety: `environ` is the frontend callback; `variables` is null-terminated.
+    unsafe {
+        environ(
+            RETRO_ENVIRONMENT_SET_VARIABLES,
+            variables.as_mut_ptr() as *mut c_void,
+        );
+    }
+}
+
+fn get_core_option(environ: retro_environment_t, key: &CStr) -> Option<String> {
+    let mut variable = retro_variable {
+        key: key.as_ptr(),
+        value: std::ptr::null(),
+    };
+    // Safety: `environ` is the frontend callback; `variable.key` is a valid
+    // NUL-terminated string and `value` is an out pointer.
+    let ok = unsafe {
+        environ(
+            RETRO_ENVIRONMENT_GET_VARIABLE,
+            &mut variable as *mut _ as *mut c_void,
+        )
+    };
+    if !ok || variable.value.is_null() {
+        return None;
+    }
+    // Safety: the frontend owns the returned C string.
+    unsafe { CStr::from_ptr(variable.value) }
+        .to_str()
+        .ok()
+        .map(str::to_owned)
+}
+
+fn parse_virtual_keypad(value: Option<&str>) -> bool {
+    value == Some("enabled")
+}
+
+fn read_virtual_keypad(environ: Option<retro_environment_t>) -> bool {
+    let value = environ.and_then(|environ| get_core_option(environ, OPTION_VIRTUAL_KEYPAD));
+    parse_virtual_keypad(value.as_deref())
+}
+
+fn core_options_changed(environ: Option<retro_environment_t>) -> bool {
+    let Some(environ) = environ else {
+        return false;
+    };
+    let mut updated = false;
+    // Safety: `environ` is the frontend callback; `updated` is an out pointer.
+    unsafe {
+        environ(
+            RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE,
+            &mut updated as *mut bool as *mut c_void,
+        );
+    }
+    updated
 }
 
 // SAFETY: all access to CORE is serialized through the Mutex and the libretro
@@ -248,7 +349,7 @@ fn update_input(core: &mut Core) {
         // `retro_set_input_poll`.
         unsafe { poll() };
     }
-    let states = match core.input_state {
+    let mut states = match core.input_state {
         Some(read) => {
             let pad = |id| {
                 // Safety: `read` is the frontend callback installed through
@@ -267,10 +368,47 @@ fn update_input(core: &mut Core) {
         }
         None => [false; JraKey::ALL.len()],
     };
+    if core.virtual_keypad {
+        let keypad_key = core.input_state.and_then(|read| {
+            // Safety: `read` is the frontend callback installed through
+            // `retro_set_input_state`.
+            let pressed =
+                unsafe { read(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED) != 0 };
+            if !pressed {
+                return None;
+            }
+            let width = core.machine.screen.resolution.width as u32;
+            let height = core.machine.screen.resolution.height as u32;
+            let presented = presented_height(true, width, height);
+            // Safety: same pointer callback; coordinates are signed 16-bit axes.
+            let x = pointer_axis(
+                unsafe { read(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) },
+                width,
+            );
+            // Safety: same pointer callback.
+            let y = pointer_axis(
+                unsafe { read(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) },
+                presented,
+            );
+            if y >= height {
+                Layout::new(width, height)
+                    .button_at(x as i32, y as i32)
+                    .map(|button| button.key)
+            } else {
+                None
+            }
+        });
+        core.keypad.set(keypad_key);
+    } else {
+        core.keypad.clear();
+    }
+    if let Some(key) = core.keypad.held() {
+        states[key.code() as usize] = true;
+    }
     apply_key_states(&mut core.machine.input, &states);
 }
 
-fn input_descriptors() -> [retro_input_descriptor; 15] {
+fn input_descriptors() -> [retro_input_descriptor; 16] {
     let pad = |id: u32, description: &'static CStr| retro_input_descriptor {
         port: 0,
         device: RETRO_DEVICE_JOYPAD,
@@ -301,6 +439,13 @@ fn input_descriptors() -> [retro_input_descriptor; 15] {
         pad(RETRO_DEVICE_ID_JOYPAD_R2, c"Hash (#) key"),
         retro_input_descriptor {
             port: 0,
+            device: RETRO_DEVICE_POINTER,
+            index: 0,
+            id: 0,
+            description: c"Virtual keypad pointer".as_ptr(),
+        },
+        retro_input_descriptor {
+            port: 0,
             device: RETRO_DEVICE_NONE,
             index: 0,
             id: 0,
@@ -325,6 +470,7 @@ fn register_input_descriptors(environ: retro_environment_t) {
 #[no_mangle]
 pub unsafe extern "C" fn retro_set_environment(cb: retro_environment_t) {
     with_core(|c| c.environ = Some(cb));
+    set_core_options(cb);
     // Ask for the log callback through the GET_LOG_INTERFACE command (32).
     let get_log_interface: retro_environment_t = cb;
     let mut iface: LogInterface = LogInterface {
@@ -409,11 +555,7 @@ pub unsafe extern "C" fn retro_get_system_av_info(info: *mut retro_system_av_inf
     with_core(|c| {
         let res = c.machine.screen.resolution;
         let info = &mut *info;
-        info.geometry.base_width = res.width as u32;
-        info.geometry.base_height = res.height as u32;
-        info.geometry.max_width = res.width as u32;
-        info.geometry.max_height = res.height as u32;
-        info.geometry.aspect_ratio = res.width as f32 / res.height as f32;
+        info.geometry = game_geometry(c.virtual_keypad, res.width as u32, res.height as u32);
         info.timing.fps = jraemu_core::FRAME_RATE;
         info.timing.sample_rate = AUDIO_SAMPLE_RATE;
     });
@@ -448,6 +590,9 @@ pub unsafe extern "C" fn retro_load_game(game: *const retro_game_info) -> bool {
                 return false;
             }
             log::info!("loaded: {}", c.machine.name);
+            c.virtual_keypad = read_virtual_keypad(c.environ);
+            c.keypad.clear();
+            c.presented_size = (0, 0);
 
             // Request XRGB8888 pixel format from the frontend.
             if let Some(environ) = c.environ {
@@ -476,7 +621,12 @@ pub unsafe extern "C" fn retro_load_game_special(
 }
 
 #[no_mangle]
-pub extern "C" fn retro_unload_game() {}
+pub extern "C" fn retro_unload_game() {
+    with_core(|c| {
+        c.keypad.clear();
+        c.presented_size = (0, 0);
+    });
+}
 
 #[no_mangle]
 pub extern "C" fn retro_get_region() -> c_uint {
@@ -487,6 +637,8 @@ pub extern "C" fn retro_get_region() -> c_uint {
 pub extern "C" fn retro_reset() {
     with_core(|c| {
         c.machine = JraMachine::with_resolution(c.machine.screen.resolution);
+        c.keypad.clear();
+        c.presented_size = (0, 0);
     });
 }
 
@@ -494,21 +646,47 @@ pub extern "C" fn retro_reset() {
 pub unsafe extern "C" fn retro_run() {
     guard((), || {
         with_core(|c| {
+            if core_options_changed(c.environ) {
+                let virtual_keypad = read_virtual_keypad(c.environ);
+                if virtual_keypad != c.virtual_keypad {
+                    c.virtual_keypad = virtual_keypad;
+                    c.keypad.clear();
+                }
+            }
             update_input(c);
             if let Err(error) = c.machine.run_frame(5_000_000) {
                 log::error!("frame failed: {error}");
             }
-            c.frame = c.machine.frame_pixels();
+            let res = c.machine.screen.resolution;
+            let (w, h) = (res.width, res.height);
+            let presented = presented_height(c.virtual_keypad, w as u32, h as u32);
+            if c.environ.is_some() && c.presented_size != (w as u32, presented) {
+                let geometry = game_geometry(c.virtual_keypad, w as u32, h as u32);
+                if let Some(environ) = c.environ {
+                    // Safety: `environ` is the frontend callback and `geometry`
+                    // is a valid out-structure for SET_GEOMETRY.
+                    unsafe {
+                        environ(
+                            RETRO_ENVIRONMENT_SET_GEOMETRY,
+                            &geometry as *const _ as *mut c_void,
+                        );
+                    }
+                }
+                c.presented_size = (w as u32, presented);
+            }
+            let screen = c.machine.frame_pixels();
+            c.frame.clear();
+            c.frame.extend_from_slice(&screen);
+            if c.virtual_keypad {
+                c.frame.resize(w * presented as usize, 0);
+                virtual_keypad::draw(&mut c.frame, w as u32, presented, h as u32, c.keypad.held());
+            }
 
             if let Some(refresh) = c.video_refresh {
-                let (w, h) = (
-                    c.machine.screen.resolution.width,
-                    c.machine.screen.resolution.height,
-                );
                 refresh(
                     c.frame.as_ptr() as *const c_void,
                     w as u32,
-                    h as u32,
+                    presented,
                     (w * std::mem::size_of::<u32>()) as usize,
                 );
             }
@@ -767,12 +945,49 @@ mod tests {
     #[test]
     fn input_descriptors_are_null_terminated() {
         let descriptors = input_descriptors();
-        assert_eq!(descriptors.len(), 15);
+        assert_eq!(descriptors.len(), 16);
         let terminator = descriptors.last().unwrap();
         assert_eq!(terminator.device, RETRO_DEVICE_NONE);
         assert!(terminator.description.is_null());
         assert_eq!(descriptors[0].id, RETRO_DEVICE_ID_JOYPAD_UP);
         assert_eq!(descriptors[0].device, RETRO_DEVICE_JOYPAD);
+        assert!(descriptors
+            .iter()
+            .any(|descriptor| descriptor.device == RETRO_DEVICE_POINTER));
+    }
+
+    #[test]
+    fn virtual_keypad_option_parses_and_resizes_geometry() {
+        assert!(parse_virtual_keypad(Some("enabled")));
+        assert!(!parse_virtual_keypad(Some("disabled")));
+        assert!(!parse_virtual_keypad(None));
+
+        let (width, height) = (240, 320);
+        let presented = presented_height(true, width, height);
+        assert_eq!(presented, Layout::canvas_height(width, height));
+        assert_eq!(presented_height(false, width, height), height);
+        let geometry = game_geometry(true, width, height);
+        assert_eq!(geometry.base_height, presented);
+        assert!(geometry.max_height >= presented);
+    }
+
+    #[test]
+    fn keypad_dock_hit_testing_matches_pointer_axis() {
+        let (width, height) = (240, 320);
+        let presented = presented_height(true, width, height);
+        let layout = Layout::new(width, height);
+        let ok = layout.button_rect(1, 1).unwrap();
+        let cx = ok.x + ok.width / 2;
+        let cy = ok.y + ok.height / 2;
+        let x = pointer_axis((cx * 65534 / width as i32 - 32767) as i16, width);
+        let y = pointer_axis((cy * 65534 / presented as i32 - 32767) as i16, presented);
+        assert!(y >= height);
+        assert_eq!(
+            layout
+                .button_at(x as i32, y as i32)
+                .map(|button| button.key),
+            Some(JraKey::Ok)
+        );
     }
 
     #[test]

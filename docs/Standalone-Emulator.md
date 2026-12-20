@@ -73,9 +73,25 @@ Physical gamepads use the RetroPad layout, identical to the libretro core:
 | Hold Select + L / R | Digit 0 |
 
 Select is a pure modifier: while held, the normal pad keys are suppressed and
-the face buttons produce digits instead. `--virtual-keypad` is still reserved
-for a future on-screen keypad dock; use `jra_headless` with `--press` schedules
-for deterministic scripted input.
+the face buttons produce digits instead.
+
+### Virtual keypad
+
+`--virtual-keypad` appends a phone-shaped 3×7 keypad dock below the game
+screen and grows the window accordingly. It exposes all 19 guest keys: `L`/`R`
+soft keys, the D-pad with `OK`, digits `1`–`9`/`0`, `*` and `#`. Left-clicking
+a dock button holds that guest key while the mouse button is down and releases
+it when released; keyboard, gamepad and keypad presses combine as a logical OR
+per guest key. JRA applications have no touchscreen, so mouse input is only
+used for the keypad dock.
+
+```bash
+jraemu path/to/app.jra --virtual-keypad
+```
+
+The libretro core exposes the same dock through the `Virtual Keypad` core
+option and reads it with the libretro pointer device. Use `jra_headless` with
+`--press` schedules for deterministic scripted input.
 
 ## Options
 
@@ -83,7 +99,7 @@ for deterministic scripted input.
 |---|---|
 | `--scale N` | Integer window scale factor (default 1) |
 | `--screen WxH` | Override the panel resolution (default 240×320) |
-| `--virtual-keypad` | Reserved for the on-screen keypad dock; not wired yet |
+| `--virtual-keypad` | Draw the clickable 19-key phone keypad dock below the game screen |
 | `--info` | Print package metadata and exit |
 | `--headless` | Run without a window |
 | `--frames N` | Frames to run in headless mode (default 60) |

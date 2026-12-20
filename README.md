@@ -69,14 +69,16 @@ Save-state envelopes use the `JRASTAT` magic.
   176×220 variants)
 - **Standalone frontend** — the `jraemu` binary opens a scaled minifb window at
   30 fps, maps host keyboard and physical gamepad input onto the 19-key phone
-  keypad (with `--remap GUEST_KEY:KEY` key remapping), and offers package
-  inspection, headless frame stepping and PNG capture
+  keypad (with `--remap GUEST_KEY:KEY` key remapping and an optional clickable
+  `--virtual-keypad` dock), and offers package inspection, headless frame
+  stepping and PNG capture
 - **Headless harness and tools** — `jra_info`, `jra_extract` and `jra_headless`
   with deterministic `--press FRAME:KEY` schedules and PNG screenshots
 - **Libretro ABI and packaging** — full `retro_*` entry points, package
-  loading, native runtime boot, RetroPad/analog stick and keyboard input
-  forwarding, XRGB8888 frame presentation, core metadata, Android descriptor
-  and the Switch libnx feature gate
+  loading, native runtime boot, RetroPad/analog stick, keyboard and
+  virtual-keypad pointer input forwarding, `Virtual Keypad` core option,
+  XRGB8888 frame presentation, core metadata, Android descriptor and the
+  Switch libnx feature gate
 - **EmulatorJS pipeline** — `scripts/build-emulatorjs-core.sh` links the wasm
   staticlib into the EmulatorJS/RetroArch fork and packages the `.data` bundle
 - **Cross-platform builds** — Windows, Linux, macOS, Android, iOS, webOS,
@@ -84,12 +86,10 @@ Save-state envelopes use the `JRASTAT` magic.
 
 ### Planned (Roadmap)
 
-- **Libretro completeness** — pointer input and live save states; the native
-  runtime boot and RetroPad/keyboard forwarding are implemented
+- **Libretro completeness** — live save states; the native runtime boot and
+  RetroPad/keyboard/virtual-keypad forwarding are implemented
 - **Browser verification** — validate the EmulatorJS/WASM bundle now that the
   libretro core boots the runtime
-- **Standalone virtual keypad** — the optional on-screen keypad dock (keyboard
-  and physical gamepad controls are implemented)
 - **Guest file persistence** — host-backed save files and content-bound
   in-runtime save states
 - **Audio** — `IMedia` playback state exists, but no PCM/MIDI output is mixed
@@ -117,9 +117,10 @@ keys, the number row drives 0-9, numpad `*` is `*` and numpad `/` is `#`.
 Rebind any guest key with `--remap GUEST_KEY:KEY` (for example
 `--remap enter:space`); see
 [Standalone Emulator](docs/Standalone-Emulator.md#controls) for the complete
-keyboard and RetroPad layout, including the gamepad number layer.
-`--virtual-keypad` is still reserved for a future on-screen keypad dock; use
-the headless harness below for scripted input.
+keyboard, RetroPad and virtual-keypad layout, including the gamepad number
+layer. Pass `--virtual-keypad` to draw a clickable 19-key phone keypad dock
+below the game screen; the same dock is available in RetroArch through the
+`Virtual Keypad` core option.
 
 ### Package Inspection and Headless Runs
 
