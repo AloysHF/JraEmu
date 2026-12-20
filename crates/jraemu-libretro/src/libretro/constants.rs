@@ -33,17 +33,17 @@ pub const RETRO_DEVICE_JOYPAD: u32 = 1;
 pub const RETRO_DEVICE_KEYBOARD: u32 = 3;
 pub const RETRO_DEVICE_ANALOG: u32 = 5;
 
-// RetroPad button IDs.
-pub const RETRO_DEVICE_ID_JOYPAD_UP: u32 = 0;
-pub const RETRO_DEVICE_ID_JOYPAD_DOWN: u32 = 1;
-pub const RETRO_DEVICE_ID_JOYPAD_LEFT: u32 = 2;
-pub const RETRO_DEVICE_ID_JOYPAD_RIGHT: u32 = 3;
-pub const RETRO_DEVICE_ID_JOYPAD_A: u32 = 4;
-pub const RETRO_DEVICE_ID_JOYPAD_B: u32 = 5;
-pub const RETRO_DEVICE_ID_JOYPAD_X: u32 = 6;
-pub const RETRO_DEVICE_ID_JOYPAD_Y: u32 = 7;
-pub const RETRO_DEVICE_ID_JOYPAD_START: u32 = 8;
-pub const RETRO_DEVICE_ID_JOYPAD_SELECT: u32 = 9;
+// RetroPad button IDs, in libretro.h order.
+pub const RETRO_DEVICE_ID_JOYPAD_B: u32 = 0;
+pub const RETRO_DEVICE_ID_JOYPAD_Y: u32 = 1;
+pub const RETRO_DEVICE_ID_JOYPAD_SELECT: u32 = 2;
+pub const RETRO_DEVICE_ID_JOYPAD_START: u32 = 3;
+pub const RETRO_DEVICE_ID_JOYPAD_UP: u32 = 4;
+pub const RETRO_DEVICE_ID_JOYPAD_DOWN: u32 = 5;
+pub const RETRO_DEVICE_ID_JOYPAD_LEFT: u32 = 6;
+pub const RETRO_DEVICE_ID_JOYPAD_RIGHT: u32 = 7;
+pub const RETRO_DEVICE_ID_JOYPAD_A: u32 = 8;
+pub const RETRO_DEVICE_ID_JOYPAD_X: u32 = 9;
 pub const RETRO_DEVICE_ID_JOYPAD_L: u32 = 10;
 pub const RETRO_DEVICE_ID_JOYPAD_R: u32 = 11;
 pub const RETRO_DEVICE_ID_JOYPAD_L2: u32 = 12;
@@ -86,8 +86,15 @@ mod tests {
         assert_eq!(RETRO_DEVICE_JOYPAD, 1);
         assert_eq!(RETRO_DEVICE_KEYBOARD, 3);
         assert_eq!(RETRO_DEVICE_ANALOG, 5);
-        assert_eq!(RETRO_DEVICE_ID_JOYPAD_UP, 0);
-        assert_eq!(RETRO_DEVICE_ID_JOYPAD_SELECT, 9);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_B, 0);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_SELECT, 2);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_START, 3);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_UP, 4);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_RIGHT, 7);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_A, 8);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_X, 9);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_L, 10);
+        assert_eq!(RETRO_DEVICE_ID_JOYPAD_R, 11);
         assert_eq!(RETRO_DEVICE_ID_JOYPAD_L2, 12);
         assert_eq!(RETRO_DEVICE_ID_JOYPAD_R2, 13);
         assert_eq!(RETROK_RETURN, 13);
