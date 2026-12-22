@@ -9,10 +9,13 @@
   "supported_extensions": ["jra", "zip"],
   "save_state_format": 1,
   "firmware": [],
-  "input": { "preset": "dpad-abcd-select" },
+  "input": {
+    "preset": "dpad-abcd-select",
+    "self_drawn_controls_option": "jraemu_virtual_keypad"
+  },
   "video": { "orientation": "portrait", "pixel_format": "xrgb8888" },
   "notes": {
-    "en": "Runs MTK apple/JRA (.jra and .zip) feature-phone applications with a portrait screen, phone keypad mapping, guest pen/touch input on the game screen and an optional virtual keypad dock.",
-    "zh": "运行联发科 apple/JRA 平台的功能机应用（.jra 与 .zip），使用竖屏画面与手机键盘映射，游戏画面支持 Guest 触摸/笔输入，并可启用屏幕下方的虚拟键盘。"
+    "en": "Runs MTK apple/JRA (.jra and .zip) feature-phone applications with a portrait screen, phone keypad mapping, guest pen/touch input on the game screen and an optional virtual keypad. The keypad sits below the screen in portrait and moves to side rails flanking the guest when the host display is held in landscape.",
+    "zh": "运行联发科 apple/JRA 平台的功能机应用（.jra 与 .zip），使用竖屏画面与手机键盘映射，游戏画面支持 Guest 触摸/笔输入，并可启用虚拟键盘：竖屏时位于画面下方，手机横屏时自动移到画面左右两侧。"
   }
 }

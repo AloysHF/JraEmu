@@ -134,12 +134,14 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
     let scale_i32 = scale as i32;
     let sw = machine.screen.resolution.width;
     let sh = machine.screen.resolution.height;
-    let canvas_height = if args.virtual_keypad {
-        Layout::canvas_height(sw as u32, sh as u32) as usize
+    let layout = Layout::new(sw as u32, sh as u32);
+    let (canvas_width, canvas_height) = if args.virtual_keypad {
+        let (width, height) = layout.canvas_size();
+        (width as usize, height as usize)
     } else {
-        sh
+        (sw, sh)
     };
-    let w = sw * scale;
+    let w = canvas_width * scale;
     let h = canvas_height * scale;
     let mut window = Window::new(
         &format!("JraEmu — {}", machine.name),
@@ -153,7 +155,6 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
     let mut buffer = vec![0u32; w * h];
     let mut canvas = Vec::new();
     let mut hold = KeypadHold::new();
-    let layout = Layout::new(sw as u32, sh as u32);
     let keyboard = input::KeyboardMapper::new(&args.remappings);
     let mut gamepad = gamepad::GamepadMapper::new();
     while window.is_open() && !window.is_key_down(Key::Escape) {
@@ -165,7 +166,8 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
             .map(|(x, y)| (x as i32 / scale_i32, y as i32 / scale_i32));
         let dock = if args.virtual_keypad && pressed {
             point.and_then(|(x, y)| {
-                (y >= sh as i32)
+                layout
+                    .in_keypad_area(x, y)
                     .then(|| layout.button_at(x, y).map(|button| button.key))
                     .flatten()
             })
@@ -175,12 +177,21 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
         hold.set(dock);
         let touch = if pressed {
             point.and_then(|(x, y)| {
-                if args.virtual_keypad && y >= sh as i32 {
+                if args.virtual_keypad && layout.in_keypad_area(x, y) {
                     None
-                } else if (0..sw as i32).contains(&x) && (0..sh as i32).contains(&y) {
-                    Some((x as u16, y as u16))
                 } else {
-                    None
+                    let (guest_x, guest_y) = if args.virtual_keypad {
+                        (layout.guest_x(), layout.guest_y())
+                    } else {
+                        (0, 0)
+                    };
+                    let gx = x - guest_x;
+                    let gy = y - guest_y;
+                    if (0..sw as i32).contains(&gx) && (0..sh as i32).contains(&gy) {
+                        Some((gx as u16, gy as u16))
+                    } else {
+                        None
+                    }
                 }
             })
         } else {
@@ -194,20 +205,30 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
 
         // Compose the unscaled canvas, then upscale it by integer factor.
         canvas.clear();
-        canvas.extend_from_slice(&machine.frame_pixels());
         if args.virtual_keypad {
-            canvas.resize(sw * canvas_height, 0);
+            canvas.resize(canvas_width * canvas_height, 0);
+            let guest_x = layout.guest_x() as usize;
+            let guest_y = layout.guest_y() as usize;
+            let pixels = machine.frame_pixels();
+            for row in 0..sh {
+                let src = row * sw;
+                let dst = (row + guest_y) * canvas_width + guest_x;
+                canvas[dst..dst + sw].copy_from_slice(&pixels[src..src + sw]);
+            }
             virtual_keypad::draw(
                 &mut canvas,
-                sw as u32,
+                canvas_width as u32,
                 canvas_height as u32,
+                sw as u32,
                 sh as u32,
                 hold.held(),
             );
+        } else {
+            canvas.extend_from_slice(&machine.frame_pixels());
         }
         for y in 0..canvas_height {
-            for x in 0..sw {
-                let px = canvas[y * sw + x];
+            for x in 0..canvas_width {
+                let px = canvas[y * canvas_width + x];
                 for sy in 0..scale {
                     let base = (y * scale + sy) * w + x * scale;
                     buffer[base..base + scale].fill(px);

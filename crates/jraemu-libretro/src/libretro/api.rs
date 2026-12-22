@@ -4,7 +4,7 @@ use std::ffi::{c_char, c_void, CStr};
 use std::os::raw::{c_int, c_uint};
 use std::sync::Mutex;
 
-use jraemu_core::virtual_keypad::{self, KeypadHold, Layout};
+use jraemu_core::virtual_keypad::{self, KeypadHold, KeypadOrientation, Layout};
 use jraemu_core::{InputState, JraKey, JraMachine, JraPackage};
 
 use super::constants::*;
@@ -49,24 +49,63 @@ impl Core {
     }
 }
 
-/// Height of the presented canvas: the guest screen plus the keypad dock when
-/// enabled.
-fn presented_height(virtual_keypad: bool, width: u32, height: u32) -> u32 {
-    if virtual_keypad {
-        Layout::canvas_height(width, height)
+/// Ask the frontend which way its display is oriented.
+///
+/// Frontends without this private extension return false, leaving the keypad
+/// layout on the guest screen aspect ratio.
+fn host_keypad_orientation(environ: Option<retro_environment_t>) -> KeypadOrientation {
+    let Some(environ) = environ else {
+        return KeypadOrientation::Auto;
+    };
+    let mut landscape: u32 = 0;
+    // Safety: `environ` is the frontend callback and `landscape` is a valid
+    // out-pointer for the private host-orientation query.
+    let ok = unsafe {
+        environ(
+            RETRO_ENVIRONMENT_GET_HOST_ORIENTATION,
+            &mut landscape as *mut u32 as *mut c_void,
+        )
+    };
+    if !ok {
+        return KeypadOrientation::Auto;
+    }
+    if landscape != 0 {
+        KeypadOrientation::Landscape
     } else {
-        height
+        KeypadOrientation::Portrait
     }
 }
 
-fn game_geometry(virtual_keypad: bool, width: u32, height: u32) -> retro_game_geometry {
-    let presented = presented_height(virtual_keypad, width, height);
+/// Presented canvas size: the guest screen, or the guest plus the keypad dock
+/// (portrait) / side rails (landscape) when the keypad is enabled.
+fn presented_size(
+    virtual_keypad: bool,
+    width: u32,
+    height: u32,
+    orientation: KeypadOrientation,
+) -> (u32, u32) {
+    if virtual_keypad {
+        Layout::with_orientation(width, height, orientation).canvas_size()
+    } else {
+        (width, height)
+    }
+}
+
+fn game_geometry(
+    virtual_keypad: bool,
+    width: u32,
+    height: u32,
+    orientation: KeypadOrientation,
+) -> retro_game_geometry {
+    let (presented_width, presented_height) =
+        presented_size(virtual_keypad, width, height, orientation);
+    let (max_width, max_height) = presented_size(true, width, height, orientation);
     retro_game_geometry {
-        base_width: width,
-        base_height: presented,
-        max_width: width.max(480),
-        max_height: presented_height(true, width, height).max(height.max(800)),
-        aspect_ratio: width as f32 / presented as f32,
+        base_width: presented_width,
+        base_height: presented_height,
+        max_width: max_width.max(presented_width),
+        max_height: max_height.max(presented_height),
+        aspect_ratio: presented_width as f32 / presented_height as f32,
     }
 }
 
@@ -371,7 +410,10 @@ fn update_input(core: &mut Core) {
         .map(|read| {
             let width = core.machine.screen.resolution.width as u32;
             let height = core.machine.screen.resolution.height as u32;
-            let presented = presented_height(core.virtual_keypad, width, height);
+            let orientation = host_keypad_orientation(core.environ);
+            let (canvas_width, canvas_height) =
+                presented_size(core.virtual_keypad, width, height, orientation);
+            let layout = Layout::with_orientation(width, height, orientation);
             // Safety: `read` is the frontend callback installed through
             // `retro_set_input_state`.
             let pressed =
@@ -379,27 +421,35 @@ fn update_input(core: &mut Core) {
             // Safety: same pointer callback; coordinates are signed 16-bit axes.
             let x = pointer_axis(
                 unsafe { read(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) },
-                width,
+                canvas_width,
             );
             // Safety: same pointer callback.
             let y = pointer_axis(
                 unsafe { read(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) },
-                presented,
+                canvas_height,
             );
             if !pressed {
                 return (None, None);
             }
-            if core.virtual_keypad && y >= height {
+            if core.virtual_keypad && layout.in_keypad_area(x as i32, y as i32) {
                 (
-                    Layout::new(width, height)
+                    layout
                         .button_at(x as i32, y as i32)
                         .map(|button| button.key),
                     None,
                 )
             } else {
+                let (guest_x, guest_y) = if core.virtual_keypad {
+                    (layout.guest_x() as u32, layout.guest_y() as u32)
+                } else {
+                    (0, 0)
+                };
                 (
                     None,
-                    Some((x.min(width - 1) as u16, y.min(height - 1) as u16)),
+                    Some((
+                        x.saturating_sub(guest_x).min(width - 1) as u16,
+                        y.saturating_sub(guest_y).min(height - 1) as u16,
+                    )),
                 )
             }
         })
@@ -551,8 +601,14 @@ pub unsafe extern "C" fn retro_get_system_av_info(info: *mut retro_system_av_inf
     }
     with_core(|c| {
         let res = c.machine.screen.resolution;
+        let orientation = host_keypad_orientation(c.environ);
         let info = &mut *info;
-        info.geometry = game_geometry(c.virtual_keypad, res.width as u32, res.height as u32);
+        info.geometry = game_geometry(
+            c.virtual_keypad,
+            res.width as u32,
+            res.height as u32,
+            orientation,
+        );
         info.timing.fps = jraemu_core::FRAME_RATE;
         info.timing.sample_rate = AUDIO_SAMPLE_RATE;
     });
@@ -656,9 +712,11 @@ pub unsafe extern "C" fn retro_run() {
             }
             let res = c.machine.screen.resolution;
             let (w, h) = (res.width, res.height);
-            let presented = presented_height(c.virtual_keypad, w as u32, h as u32);
-            if c.environ.is_some() && c.presented_size != (w as u32, presented) {
-                let geometry = game_geometry(c.virtual_keypad, w as u32, h as u32);
+            let orientation = host_keypad_orientation(c.environ);
+            let (canvas_width, canvas_height) =
+                presented_size(c.virtual_keypad, w as u32, h as u32, orientation);
+            if c.environ.is_some() && c.presented_size != (canvas_width, canvas_height) {
+                let geometry = game_geometry(c.virtual_keypad, w as u32, h as u32, orientation);
                 if let Some(environ) = c.environ {
                     // Safety: `environ` is the frontend callback and `geometry`
                     // is a valid out-structure for SET_GEOMETRY.
@@ -669,22 +727,40 @@ pub unsafe extern "C" fn retro_run() {
                         );
                     }
                 }
-                c.presented_size = (w as u32, presented);
+                c.presented_size = (canvas_width, canvas_height);
             }
             let screen = c.machine.frame_pixels();
             c.frame.clear();
-            c.frame.extend_from_slice(&screen);
             if c.virtual_keypad {
-                c.frame.resize(w * presented as usize, 0);
-                virtual_keypad::draw(&mut c.frame, w as u32, presented, h as u32, c.keypad.held());
+                let layout = Layout::with_orientation(w as u32, h as u32, orientation);
+                let guest_x = layout.guest_x() as usize;
+                let guest_y = layout.guest_y() as usize;
+                let stride = canvas_width as usize;
+                c.frame.resize(stride * canvas_height as usize, 0);
+                for row in 0..h {
+                    let src = row * w;
+                    let dst = (row + guest_y) * stride + guest_x;
+                    c.frame[dst..dst + w].copy_from_slice(&screen[src..src + w]);
+                }
+                virtual_keypad::draw_with_orientation(
+                    &mut c.frame,
+                    canvas_width,
+                    canvas_height,
+                    w as u32,
+                    h as u32,
+                    orientation,
+                    c.keypad.held(),
+                );
+            } else {
+                c.frame.extend_from_slice(&screen);
             }
 
             if let Some(refresh) = c.video_refresh {
                 refresh(
                     c.frame.as_ptr() as *const c_void,
-                    w as u32,
-                    presented,
-                    (w * std::mem::size_of::<u32>()) as usize,
+                    canvas_width,
+                    canvas_height,
+                    (canvas_width as usize * std::mem::size_of::<u32>()) as usize,
                 );
             }
         });
@@ -1138,24 +1214,32 @@ mod tests {
         assert!(!parse_virtual_keypad(None));
 
         let (width, height) = (240, 320);
-        let presented = presented_height(true, width, height);
-        assert_eq!(presented, Layout::canvas_height(width, height));
-        assert_eq!(presented_height(false, width, height), height);
-        let geometry = game_geometry(true, width, height);
-        assert_eq!(geometry.base_height, presented);
-        assert!(geometry.max_height >= presented);
+        let (canvas_width, canvas_height) =
+            presented_size(true, width, height, KeypadOrientation::Auto);
+        assert_eq!(canvas_height, Layout::canvas_height(width, height));
+        assert_eq!(canvas_width, width);
+        assert_eq!(
+            presented_size(false, width, height, KeypadOrientation::Auto),
+            (width, height)
+        );
+        let geometry = game_geometry(true, width, height, KeypadOrientation::Auto);
+        assert_eq!(geometry.base_height, canvas_height);
+        assert!(geometry.max_height >= canvas_height);
     }
 
     #[test]
     fn keypad_dock_hit_testing_matches_pointer_axis() {
         let (width, height) = (240, 320);
-        let presented = presented_height(true, width, height);
+        let (_, canvas_height) = presented_size(true, width, height, KeypadOrientation::Auto);
         let layout = Layout::new(width, height);
         let ok = layout.button_rect(1, 1).unwrap();
         let cx = ok.x + ok.width / 2;
         let cy = ok.y + ok.height / 2;
         let x = pointer_axis((cx * 65534 / width as i32 - 32767) as i16, width);
-        let y = pointer_axis((cy * 65534 / presented as i32 - 32767) as i16, presented);
+        let y = pointer_axis(
+            (cy * 65534 / canvas_height as i32 - 32767) as i16,
+            canvas_height,
+        );
         assert!(y >= height);
         assert_eq!(
             layout
