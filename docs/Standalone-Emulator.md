@@ -83,26 +83,28 @@ is L3 and LeftTrigger is L.
 
 ### Virtual keypad
 
-`--virtual-keypad` appends a phone-shaped 3×7 keypad dock below the game
-screen and grows the window accordingly. It exposes all 19 guest keys: `L`/`R`
-soft keys, the D-pad with `OK`, digits `1`–`9`/`0`, `*` and `#`. Left-clicking
-a dock button holds that guest key while the mouse button is down and releases
-it when released; keyboard, gamepad and keypad presses combine as a logical OR
-per guest key.
+`--virtual-keypad` draws a phone-shaped keypad around the game screen: a 3×7
+dock below in portrait, or two 3×4 side rails flanking the centred game in
+landscape, and grows the window accordingly. It exposes all 19 guest keys:
+`L`/`R` soft keys, the D-pad with `OK`, digits `1`–`9`/`0`, `*` and `#`, plus
+decorative green answer and red hang-up handset keys in the two outer cells
+of the down row that emit no guest key. Left-clicking a keypad button holds
+that guest key while the mouse button is down and releases it when released;
+keyboard, gamepad and keypad presses combine as a logical OR per guest key.
 
 Mouse or touch input on the guest screen is forwarded to the guest as pen
 events: a press sends pen down (`0x723`) followed by pen move (`0x724`),
 dragging sends pen move, and releasing sends pen up (`0x726`) at the last held
 coordinates, with X in wparam and Y in dwparam. Titles that handle pen input
 respond to clicks or drags; keypad-only titles ignore them. With
-`--virtual-keypad` enabled, the area below the guest screen becomes the
-clickable keypad dock while the game area keeps sending guest pen input.
+`--virtual-keypad` enabled, the keypad area drives its buttons while the game
+area keeps sending guest pen input.
 
 ```bash
 jraemu path/to/app.jra --virtual-keypad
 ```
 
-The libretro core exposes the same dock through the `Virtual Keypad` core
+The libretro core exposes the same keypad through the `Virtual Keypad` core
 option and reads it with the libretro pointer device. Use `jra_headless` with
 `--press` schedules for deterministic scripted input.
 
@@ -112,7 +114,7 @@ option and reads it with the libretro pointer device. Use `jra_headless` with
 |---|---|
 | `--scale N` | Integer window scale factor (default 1) |
 | `--screen WxH` | Override the panel resolution (default 240×320) |
-| `--virtual-keypad` | Draw the clickable 19-key phone keypad dock below the game screen |
+| `--virtual-keypad` | Draw the clickable 19-key phone keypad around the game screen (dock below in portrait, side rails in landscape) |
 | `--info` | Print package metadata and exit |
 | `--headless` | Run without a window |
 | `--frames N` | Frames to run in headless mode (default 60) |

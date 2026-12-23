@@ -71,7 +71,7 @@ Save-state envelopes use the `JRASTAT` magic.
   30 fps, maps host keyboard and physical gamepad input onto the 19-key phone
   keypad, forwards mouse/touch input on the game screen as guest pen events
   (with `--remap GUEST_KEY:KEY` key remapping and an optional clickable
-  `--virtual-keypad` dock), and offers package inspection, headless frame
+  `--virtual-keypad` keypad), and offers package inspection, headless frame
   stepping and PNG capture
 - **Headless harness and tools** — `jra_info`, `jra_extract` and `jra_headless`
   with deterministic `--press FRAME:KEY` schedules and PNG screenshots
@@ -121,8 +121,10 @@ are unused. Rebind any guest key with `--remap GUEST_KEY:KEY` (for example
 keyboard, RetroPad and virtual-keypad layout, including the L3 number layer.
 Clicking or dragging the game screen sends guest pen events to titles that
 handle pen input; keypad-only titles ignore it. Pass `--virtual-keypad` to
-draw a clickable 19-key phone keypad dock below the game screen; the same
-dock is available in RetroArch through the `Virtual Keypad` core option.
+draw a clickable 19-key phone keypad around the game screen (a dock below in
+portrait, side rails in landscape); the same keypad is available in RetroArch
+through the `Virtual Keypad` core option, following the host display
+orientation reported by the frontend.
 
 ### Package Inspection and Headless Runs
 
