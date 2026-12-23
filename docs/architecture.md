@@ -162,7 +162,7 @@ observed text mode and a subset of raster operations are supported.
 - **Standalone** (`crates/jraemu`): the `jraemu` binary. Opens a scaled minifb
   window at 30 fps, maps host keyboard and physical gamepad (RetroPad layout)
   input onto the guest keypad, optionally draws the clickable `--virtual-keypad`
-  dock, or runs `--info`, `--headless --frames` and `-S/--screenshot`.
+  keypad, or runs `--info`, `--headless --frames` and `-S/--screenshot`.
 - **Headless tools** (`crates/jraemu-tools`): `jra_info` prints package metadata,
   `jra_extract` unpacks a package, and `jra_headless` runs fixed frame counts
   with `--instruction-limit`, `--press FRAME:KEY` and `-S/--screenshot`.

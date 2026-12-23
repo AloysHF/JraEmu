@@ -87,16 +87,22 @@ resolve.
 ### Virtual keypad
 
 `Virtual Keypad` (`jraemu_virtual_keypad`, `disabled` default, `enabled`)
-appends the clickable 19-key phone keypad dock (`L`/`R`, D-pad, `OK`, `1`–`9`,
-`0`, `*`, `#`) below the guest screen and updates the reported geometry through
-`SET_GEOMETRY`. The pointer device on port 0 drives both the guest screen and
-the dock: presses below the guest screen hold the hit key while pressed,
-while presses on the guest screen send guest pen events, and PRESSED/X/Y are
-polled each frame. On the guest screen, a press sends pen down (`0x723`)
+draws the clickable 19-key phone keypad (`L`/`R`, D-pad, `OK`, `1`–`9`, `0`,
+`*`, `#`) around the guest screen and updates the reported geometry through
+`SET_GEOMETRY`. The layout follows the host display orientation reported by
+the frontend through the private environment command
+`RETRO_ENVIRONMENT_GET_HOST_ORIENTATION` (`0x20001`): a portrait host gets a
+3×7 dock below the game, a landscape host gets two 3×4 side rails flanking the
+centred game; without that report the core falls back to the guest screen
+orientation. The two outer cells of the down row render decorative green
+answer and red hang-up handset keys that emit no guest key. The pointer device
+on port 0 drives both the guest screen and the keypad: presses inside the
+keypad hold the hit key while pressed, while presses on the guest screen send
+guest pen events, and PRESSED/X/Y are polled each frame. On the guest screen, a press sends pen down (`0x723`)
 followed by pen move (`0x724`), dragging sends pen move, and releasing sends
 pen up (`0x726`) at the last held coordinates, with X in wparam and Y in
 dwparam. Titles that handle pen input respond to mouse or touchscreen input;
-keypad-only titles ignore it. The dock combines with RetroPad and keyboard
+keypad-only titles ignore it. The keypad combines with RetroPad and keyboard
 states as a logical OR per guest key.
 
 ## Core options
