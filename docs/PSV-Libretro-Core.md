@@ -27,17 +27,18 @@ gives the C cores, for the buildbot's own packaging pipeline.
 2. Download `jraemu_libretro.vpk` from the
    [Releases](https://github.com/AloysHF/JraEmu/releases) page, copy it to the
    memory card and install it with VitaShell.
-3. Put the game files under `ux0:data/jra/` (one subfolder per game when a title
+3. Put the game files under `ux0:retrovita/roms/jraemu/` (one subfolder per game when a title
    needs several files, e.g. a disc image and its cue sheet). Supported
    extensions: `jra|zip`. Launching RetroArch once also creates the
    folder.
 4. Start RetroArch from the LiveArea bubble. On every startup it ensures the
    needed settings in `ux0:data/retroarch/retroarch.cfg`
    (`video_driver = "gl"`, `always_reload_core_on_run_content = "false"`,
-   `libretro_path = "builtin"`), creates
-   `ux0:data/retroarch/retroarch-salamander.cfg`, and scans `ux0:data/jra/` into
-   the playlist `ux0:data/retroarch/playlists/jra.lpl`.
-5. Open **Playlists -> jra** and choose a game, or use **Load Content**
+   `libretro_path = "builtin"`, `system_directory = "ux0:/retrovita/bios"`),
+   creates
+   `ux0:data/retroarch/retroarch-salamander.cfg`, and scans `ux0:retrovita/roms/jraemu/` into
+   the playlist `ux0:data/retroarch/playlists/jraemu.lpl`.
+5. Open **Playlists -> jraemu** and choose a game, or use **Load Content**
    to browse to the game file directly; the built-in core is used
    automatically.
 
@@ -45,7 +46,7 @@ The VPK's TITLE_ID is `JRAE00001`, so it can be installed alongside the other
 emulator VPKs without replacing them. A single multi-core VPK (salamander
 launcher) is future work, not what these builds produce today.
 
-To add more games later, copy them into `ux0:data/jra/` and restart RetroArch: the
+To add more games later, copy them into `ux0:retrovita/roms/jraemu/` and restart RetroArch: the
 startup scan refreshes the playlist automatically, with no config file or
 playlist JSON to edit.
 
@@ -130,10 +131,10 @@ git clone --branch psv-static-core --depth 1 https://github.com/AloysHF/RetroArc
 cp target/armv7-sony-vita-newlibeabihf/release/libjraemu.a \
   retroarch/libretro_vita.a
 cat > retroarch/psv_core_setup.h <<'EOF'
-#define PSV_CORE_GAME_DIR "ux0:/data/jra"
+#define PSV_CORE_GAME_DIR "ux0:/retrovita/roms/jraemu"
 #define PSV_CORE_GAME_EXTENSIONS "jra|zip"
 #define PSV_CORE_NAME "JraEmu"
-#define PSV_CORE_PLAYLIST_FILE "jra.lpl"
+#define PSV_CORE_PLAYLIST_FILE "jraemu.lpl"
 EOF
 cp res/logo_psv.png retroarch/pkg/vita/assets/ICON0.PNG
 make -C retroarch -f Makefile.vita HAVE_VITAGLES=1 VITA_TITLE_ID=JRAE00001 VITA_TITLE_NAME="JraEmu RetroArch" -j"$(nproc)"
