@@ -1,31 +1,35 @@
 # Game Compatibility
 
-JraEmu reached a race in **Speed Addict II** and placed a sunflower in
-**植物大战僵尸**. Another 22 applications responded to a key on a menu or
-prompt. Three showed purchase prompts only. No full playthrough has been
-verified.
+All **104 inputs** completed their scheduled frames. **62 of 63 installations**
+and **all 41 archives** produced a nonblank screenshot. The only application
+without a display update, `umbookdown`, requests another applet.
+
+Scripted input reached a race in **Speed Addict II**, placed a sunflower in
+**植物大战僵尸** and opened a level in **CS**. A title screen, menu or offline
+error confirms only the screen shown. No full playthrough has been verified.
 
 [In-game actions](#in-game-actions) · [Menus](#menus-and-dialogs) ·
-[Startup prompts](#startup-prompts) · [No capture](#no-capture) ·
+[Timed captures](#timed-captures) · [Startup prompts](#startup-prompts) · [No capture](#no-capture) ·
 [Reproduce](#reproducing-the-results)
 
 ## Test coverage
 
 | Input | Tested | Nonblank capture | No display update | Execution stopped |
 | --- | ---: | ---: | ---: | ---: |
-| Installed directory | 63 | 27 | 1 | 35 |
-| `.jra` archive | 41 | 22 | 0 | 19 |
-| **Total** | **104** | **49** | **1** | **54** |
+| Installed directory | 63 | 62 | 1 | 0 |
+| `.jra` archive | 41 | 41 | 0 | 0 |
+| **Total** | **104** | **103** | **1** | **0** |
 
 Each row below identifies an installation. A value in **Archive** gives
 the first 12 hex digits of the corresponding `.jra` SHA-256. A dash means
 only the installation was tested. All 41 archives were run separately.
-Each matched the paired installation's PNG byte for byte or stopped with
-the same diagnostic. The 104 runs therefore cover 63 installations, including
+Each matched the paired installation's PNG byte for byte in both the idle
+and scripted runs. The 104 inputs cover 63 installations, including
 variants such as `appman_beta4` and `appman_beta8`.
 
-The tests used the release build of `jra_headless` at `3969306` with a
-5,000,000-instruction budget for boot and a fresh budget per frame.
+Both a 200-frame idle pass and the schedules below gave the counts above.
+The release build of `jra_headless` used the default 20,000,000-instruction
+budget for boot and a fresh budget per frame.
 **Frames** gives the run length. Each `frame:key` press starts at a
 zero-based frame and releases on the next frame. `lsk` and `rsk` are the
 left and right soft keys. **Idle** means no keys. All captures are 240×320
@@ -47,7 +51,7 @@ reaches a [game-over message](images/zwjs_gameplay.png) at 900 frames.
 
 ```bash
 cargo run --release -p jraemu-tools --bin jra_headless -- \
-  path/to/apple/zwjs_240320 --frames 630 --instruction-limit 5000000 \
+  path/to/apple/zwjs_240320 --frames 630 --instruction-limit 20000000 \
   --press 40:ok --press 200:ok --press 405:3 --press 460:ok \
   --press 500:ok --press 560:right --press 590:ok -S zwjs_plant.png
 ```
@@ -64,7 +68,7 @@ selects Free Race and advances through car selection to the track.
 
 ```bash
 cargo run --release -p jraemu-tools --bin jra_headless -- \
-  path/to/apple/race_240320 --frames 1330 --instruction-limit 5000000 \
+  path/to/apple/race_240320 --frames 1330 --instruction-limit 20000000 \
   --press 100:rsk --press 900:ok --press 950:ok --press 1000:ok \
   --press 1050:ok -S race_track.png
 ```
@@ -83,7 +87,7 @@ Sound prompts do not establish audio playback.
 | --- | --- | --- | ---: | --- | --- |
 | `abook` | `19bcf96a93d9` | <img src="images/abook.png" width="120" alt="Bookshelf menu"> | 60 | Idle | 声色 E 书库 — the 3×3 menu has 695 colors. Adding `40:right` moves the highlight to 网络新闻. |
 | `bsfb_240320` | — | <img src="images/bsfb_menu.png" width="120" alt="宝石风暴 title"> | 240 | `40:lsk` | 宝石风暴 — [music prompt](images/bsfb_240320.png) to Start. Adding `220:ok` shows a module update at 400 frames. |
-| `cs_240320` | `018db55455f4` | <img src="images/cs_menu.png" width="120" alt="CS main menu"> | 240 | `40:lsk` | CS — [music prompt](images/cs_240320.png) to the menu. Adding `220:ok` in a 400-frame run hits unsupported service `0x00039118`. |
+| `cs_240320` | `018db55455f4` | <img src="images/cs_menu.png" width="120" alt="CS main menu"> | 240 | `40:lsk` | CS — [music prompt](images/cs_240320.png) to the menu. Adding `220:ok` in a 400-frame run opens [a level](images/cs_level.png) with the player, an enemy and a health bar. |
 | `ddz_240320` | — | <img src="images/ddz_240320.png" width="120" alt="斗地主 menu"> | 120 | `40:lsk` | 斗地主争霸 — the illustrated menu opens with Start selected. |
 | `emc_240320` | `b3015697b0e8` | <img src="images/emc_240320.png" width="120" alt="恶魔城 title"> | 200 | `40:lsk` | 恶魔城 — the title screen offers a new game. |
 | `fczz_240320` | `96b3cf633926` | <img src="images/fczz_240320.png" width="120" alt="Warrior menu"> | 200 | `40:lsk` | The warrior menu highlights 开始游戏. |
@@ -104,10 +108,54 @@ Sound prompts do not establish audio playback.
 | `xqj_240320` | `0447e14798f8` | <img src="images/xqj_240320.png" width="120" alt="寻秦记 title"> | 200 | `40:lsk` | 寻秦记 — the title screen shows 继续游戏. |
 | `xyj_240320` | `55def515bf6f` | <img src="images/xyj_240320.png" width="120" alt="轩辕剑 menu"> | 200 | `40:lsk` | 轩辕剑 — the menu highlights 开始游戏. |
 
+## Timed captures
+
+The following schedules reached a recognizable screen after startup.
+For each of the 16 rows with input, a second run without the key produced
+a different image at the same frame. Network-dependent applications can show
+retry or update messages because the emulator stays offline.
+
+| Application | Archive | Screenshot | Frames | Input | Screen at capture |
+| --- | --- | --- | ---: | --- | --- |
+| `appman` | 3048c68c3f02 | <img src="images/appman.png" width="120" alt="Download Center with a refresh prompt"> | 200 | Idle | Download Center with a refresh prompt. |
+| `appman_beta4` | 006a332ca670 | <img src="images/appman_beta4.png" width="120" alt="Game Center and Favorites with an update error"> | 200 | Idle | Game Center and Favorites with an update error. |
+| `appman_beta8` | — | <img src="images/appman_beta8.png" width="120" alt="Game Center and Favorites with an update error"> | 200 | Idle | Game Center and Favorites with an update error. |
+| `cmread_240320` | — | <img src="images/cmread_240320.png" width="120" alt="Mobile reading splash screen"> | 200 | Idle | Mobile reading splash screen. |
+| `god_2400320` | — | <img src="images/god_2400320.png" width="120" alt="Story mode selected on the title screen"> | 320 | `120:lsk` | Story mode selected on the title screen. |
+| `hybird_240320` | — | <img src="images/hybird_240320.png" width="120" alt="Start button on the bird-themed title screen"> | 320 | `120:lsk` | Start button on the bird-themed title screen. |
+| `hyxhsxy_240320` | e13406b098c3 | <img src="images/hyxhsxy_240320.png" width="120" alt="Start button on the 幻世西游 title screen"> | 500 | `260:lsk` | Start button on the 幻世西游 title screen. |
+| `hyxssjx_240320` | 8284a9139305 | <img src="images/hyxssjx_240320.png" width="120" alt="Start button on the 新蜀山剑侠 title screen"> | 500 | `260:lsk` | Start button on the 新蜀山剑侠 title screen. |
+| `kxct_240320` | 58e4984588cb | <img src="images/kxct_240320.png" width="120" alt="开心餐厅 title and Start button"> | 320 | `120:lsk` | 开心餐厅 title and Start button. |
+| `kxmc_240320` | 88076bf3d10b | <img src="images/kxmc_240320.png" width="120" alt="开心牧场 menu with Start highlighted"> | 320 | `120:lsk` | 开心牧场 menu with Start highlighted. |
+| `msbflzc2_240320` | 0e049ca8cb4b | <img src="images/msbflzc2_240320.png" width="120" alt="Title screen with Start between two red markers"> | 320 | `120:lsk` | Title screen with Start between two red markers. |
+| `msfind` | 10b201cacd11 | <img src="images/msfind.png" width="120" alt="Spot-the-difference title with Start selected"> | 320 | `120:lsk` | Spot-the-difference title with Start selected. |
+| `msfkkdc_240320` | — | <img src="images/msfkkdc_240320.png" width="120" alt="Kart racing splash screen"> | 320 | `120:lsk` | Kart racing splash screen. |
+| `mshlddz_240320` | — | <img src="images/mshlddz_240320.png" width="120" alt="Card game title with Start selected"> | 320 | `120:lsk` | Card game title with Start selected. |
+| `msjwt_240320` | da23f696834f | <img src="images/msjwt_240320.png" width="120" alt="Dance game title with Trial selected"> | 320 | `120:lsk` | Dance game title with Trial selected. |
+| `msld_240400` | cbb61ed43de5 | <img src="images/msld_240400.png" width="120" alt="Raiden title and five-item menu"> | 320 | `120:lsk` | Raiden title and five-item menu. |
+| `msminer` | f991a9ca72a2 | <img src="images/msminer.png" width="120" alt="开心矿场 main menu"> | 200 | Idle | 开心矿场 main menu. |
+| `mssgws` | aee6d62ccc78 | <img src="images/mssgws.png" width="120" alt="Three Kingdoms title with a prompt to press 5"> | 320 | `120:lsk` | Three Kingdoms title with a prompt to press 5. |
+| `msslug` | a2a6c1449611 | <img src="images/msslug.png" width="120" alt="Metal Slug Mobile Impact main menu"> | 500 | `260:lsk` | Metal Slug Mobile Impact main menu. |
+| `mstccw_240320` | d4d005fc0f10 | <img src="images/mstccw_240320.png" width="120" alt="突出重围 title and Start selection"> | 200 | Idle | 突出重围 title and Start selection. |
+| `mstom` | 2c933682c0e1 | <img src="images/mstom.png" width="120" alt="Food Fight title and trial prompt"> | 320 | `120:lsk` | Food Fight title and trial prompt. |
+| `msturn176` | 56d1c11ae934 | <img src="images/msturn176.png" width="120" alt="Four-item menu above a black strip"> | 320 | `120:lsk` | Four-item menu above a black strip. |
+| `mswc_240320` | — | <img src="images/mswc_240320.png" width="120" alt="Menu with a photo strip and Help, Sound and Exit options"> | 200 | Idle | Menu with a photo strip and Help, Sound and Exit options. |
+| `msxjkp_240320` | 6c417d621711 | <img src="images/msxjkp_240320.png" width="120" alt="Six-item game menu"> | 200 | Idle | Six-item game menu. |
+| `mszlcs_240320` | 27fd2341c29f | <img src="images/mszlcs_240320.png" width="120" alt="S. Dragon Legend title and Start selection"> | 200 | Idle | S. Dragon Legend title and Start selection. |
+| `mszycq_240320` | c2bdcf3bf158 | <img src="images/mszycq_240320.png" width="120" alt="Martial arts title and menu"> | 200 | Idle | Martial arts title and menu. |
+| `SxImage` | — | <img src="images/SxImage.png" width="120" alt="Photo viewer with a network error and Retry option"> | 200 | Idle | Photo viewer with a network error and Retry option. |
+| `umbook` | — | <img src="images/umbook.png" width="120" alt="Book tabs and a network error"> | 200 | Idle | Book tabs and a network error. |
+| `ummusic` | — | <img src="images/ummusic.png" width="120" alt="Network error with Retry and Back"> | 200 | Idle | Network error with Retry and Back. |
+| `umpay` | — | <img src="images/umpay.png" width="120" alt="Account dashboard with a connection timeout"> | 200 | Idle | Account dashboard with a connection timeout. |
+| `umvchat` | — | <img src="images/umvchat.png" width="120" alt="Application icons with a network error"> | 200 | Idle | Application icons with a network error. |
+| `umweath_240320` | — | <img src="images/umweath_240320.png" width="120" alt="Beijing weather panel with placeholder temperatures"> | 200 | Idle | Beijing weather panel with placeholder temperatures. |
+| `videodl` | — | <img src="images/videodl.png" width="120" alt="Connection error with Retry and Back"> | 200 | Idle | Connection error with Retry and Back. |
+| `videoplayer` | — | <img src="images/videoplayer.png" width="120" alt="Resource loading error with Update and Back"> | 200 | Idle | Resource loading error with Update and Back. |
+| `xqol_240320` | — | <img src="images/xqol_240320.png" width="120" alt="Network timeout and a retry dialog"> | 200 | Idle | Network timeout and a retry dialog. |
+
 ## Startup prompts
 
-The following runs stopped at the capture frame without answering a purchase
-prompt. Payment and access beyond the prompt remain untested.
+These captures show an unanswered purchase prompt. Payment and access beyond the prompt remain untested.
 
 | Application | Archive | Screenshot | Frames | Input | Verified result |
 | --- | --- | --- | ---: | --- | --- |
@@ -117,49 +165,9 @@ prompt. Payment and access beyond the prompt remain untested.
 
 ## No capture
 
-Each input below used a 200-frame target with no keys. `umbookdown` completed
-the run with zero display updates. It uses an `abook.aif` manifest and requests
-another applet via `IShell_StartApplet` (`0x030000ed`). The runtime does not
-switch applets. The other 35 installations stopped during execution.
-
-| Application | Archive | Observed stop |
+| Application | Archive | Observed result |
 | --- | --- | --- |
-| `appman` | `3048c68c3f02` | Unsupported service at `0x0003b10c` |
-| `appman_beta4` | `006a332ca670` | Guest read fault at `0x00000870` (1 byte) |
-| `appman_beta8` | — | Guest read fault at `0x00000870` (1 byte) |
-| `cmread_240320` | — | Unsupported service at `0x00030020` |
-| `god_2400320` | — | Unsupported service at `0x0003009c` |
-| `hybird_240320` | — | Unsupported service at `0x0003013c` |
-| `hyxhsxy_240320` | `e13406b098c3` | Unsupported service at `0x0003013c` |
-| `hyxssjx_240320` | `8284a9139305` | Unsupported service at `0x0003013c` |
-| `kxct_240320` | `58e4984588cb` | Instruction limit reached at `0x0040219a` |
-| `kxmc_240320` | `88076bf3d10b` | Instruction limit reached at `0x00401f22` |
-| `msbflzc2_240320` | `0e049ca8cb4b` | Unsupported service at `0x0003d134` |
-| `msfind` | `10b201cacd11` | Unsupported service at `0x0003d134` |
-| `msfkkdc_240320` | — | Unsupported service at `0x00030020` |
-| `mshlddz_240320` | — | Unsupported service at `0x00030020` |
-| `msjwt_240320` | `da23f696834f` | Unsupported service at `0x0003d108` |
-| `msld_240400` | `cbb61ed43de5` | Unsupported service at `0x0003d108` |
-| `msminer` | `f991a9ca72a2` | Unsupported service at `0x00032158` |
-| `mssgws` | `aee6d62ccc78` | Unsupported service at `0x0003009c` |
-| `msslug` | `a2a6c1449611` | Unsupported service at `0x0003009c` |
-| `mstccw_240320` | `d4d005fc0f10` | Unsupported service at `0x0003009c` |
-| `mstom` | `2c933682c0e1` | Unsupported service at `0x0003b10c` |
-| `msturn176` | `56d1c11ae934` | Unsupported service at `0x00032158` |
-| `mswc_240320` | — | Guest read fault at `0x00000870` (1 byte) |
-| `msxjkp_240320` | `6c417d621711` | Unsupported instruction `0xe1620a80` at `0x00401fc4` |
-| `mszlcs_240320` | `27fd2341c29f` | Unsupported service at `0x0003d108` |
-| `mszycq_240320` | `c2bdcf3bf158` | Unsupported service at `0x0003d108` |
-| `SxImage` | — | Guest read fault at `0x00000004` (4 bytes) |
-| `umbook` | — | Unsupported service at `0x00039170` |
-| `umbookdown` | — | No display update after 200 frames |
-| `ummusic` | — | Unsupported service at `0x000311b8` |
-| `umpay` | — | Unsupported instruction `0xe1cda4d8` at `0x004210e0` |
-| `umvchat` | — | Unsupported service at `0x00034034` |
-| `umweath_240320` | — | Unsupported service at `0x0003b10c` |
-| `videodl` | — | Unsupported service at `0x000311b8` |
-| `videoplayer` | — | Unsupported service at `0x00039170` |
-| `xqol_240320` | — | Unsupported instruction `0xe1600580` at `0x0041372c` |
+| `umbookdown` | — | 200 idle frames completed with zero display updates. The application requests applet `0x030000ed` through `IShell_StartApplet`. Applet switching is unavailable. |
 
 ## Reproducing the results
 
@@ -173,8 +181,9 @@ for the 200-frame idle comparison.
 ```
 
 The script writes archive captures under `packages/` and installed captures
-directly in the output directory. Both runs above finish with exit code 1
-when any capture fails. The JSON report still includes every input.
+directly in the output directory. Both commands return exit code 1 when a
+capture fails, including a completed run with zero display updates. The JSON
+report still includes every input.
 `Pass` in the report means the harness wrote a PNG. Check the image and
 compare input schedules before assigning a compatibility result.
 

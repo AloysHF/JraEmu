@@ -17,7 +17,7 @@ struct Args {
     frames: u64,
 
     /// Shared budget for boot, then a fresh budget per frame
-    #[arg(long, default_value_t = 5_000_000)]
+    #[arg(long, default_value_t = jraemu_core::DEFAULT_INSTRUCTION_LIMIT)]
     instruction_limit: u64,
 
     /// Write a PNG screenshot of the presented frame

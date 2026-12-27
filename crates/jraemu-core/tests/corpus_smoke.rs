@@ -10,6 +10,9 @@ use jraemu_core::machine::loader;
 use jraemu_core::{AedlResource, AifManifest, JraMachine, JraPackage, SignatureFile};
 
 fn corpus_root() -> PathBuf {
+    if let Some(path) = std::env::var_os("JRA_APP_ROOT") {
+        return PathBuf::from(path);
+    }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("tmp/jra_game/apple")
@@ -244,7 +247,9 @@ fn abook_startup_presents_a_repeatable_rgb565_menu() {
         machine
             .load_directory(&corpus_root().join("abook"))
             .unwrap();
-        machine.boot(5_000_000).unwrap();
+        machine
+            .boot(jraemu_core::DEFAULT_INSTRUCTION_LIMIT)
+            .unwrap();
         assert_eq!(machine.state(), jraemu_core::MachineState::Booted);
         assert_eq!(machine.screen.resolution, jraemu_core::Resolution::DEFAULT);
         assert_eq!(machine.presentations(), 2);
@@ -258,9 +263,34 @@ fn abook_startup_presents_a_repeatable_rgb565_menu() {
             assert_eq!(previous, frame)
         }
         for _ in 0..60 {
-            machine.run_frame(5_000_000).unwrap()
+            machine
+                .run_frame(jraemu_core::DEFAULT_INSTRUCTION_LIMIT)
+                .unwrap()
         }
         assert_eq!(machine.frame(), 60);
         assert_eq!(machine.screen.pixels, frame);
+    }
+}
+
+#[test]
+#[ignore = "requires installed applications"]
+fn installed_applications_complete_200_idle_frames() {
+    use jraemu_core::DEFAULT_INSTRUCTION_LIMIT;
+
+    let apps = collect_app_dirs(&corpus_root());
+    assert!(!apps.is_empty(), "no installed applications found");
+    for dir in apps {
+        let mut machine = JraMachine::new();
+        machine
+            .load_directory(&dir)
+            .and_then(|()| machine.boot(DEFAULT_INSTRUCTION_LIMIT))
+            .and_then(|()| {
+                for _ in 0..200 {
+                    machine.run_frame(DEFAULT_INSTRUCTION_LIMIT)?;
+                }
+                Ok(())
+            })
+            .unwrap_or_else(|e| panic!("{} at frame {}: {e}", dir.display(), machine.frame()));
+        assert_eq!(machine.frame(), 200);
     }
 }

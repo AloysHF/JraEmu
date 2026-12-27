@@ -142,13 +142,13 @@ jraemu path/to/app.jra --headless --frames 120 --screenshot shot.png
 
 Screenshots require at least one guest display update; a blank startup is an
 error rather than an empty image. The standalone frontend uses a budget of
-5,000,000 steps for boot and another 5,000,000 per frame.
+20,000,000 steps for boot and another 20,000,000 per frame.
 
 For custom budgets and scripted input, use the dedicated harness:
 
 ```bash
 cargo run --release -p jraemu-tools --bin jra_headless -- \
-  path/to/apple/ddz_240320 --frames 120 --instruction-limit 5000000 \
+  path/to/apple/ddz_240320 --frames 120 --instruction-limit 20000000 \
   --press 40:lsk -S ddz.png
 ```
 
@@ -157,7 +157,7 @@ cargo run --release -p jraemu-tools --bin jra_headless -- \
 | Option | Description |
 |---|---|
 | `--frames N` | Number of frames to run (default 60) |
-| `--instruction-limit N` | Shared budget for boot, then a fresh budget per frame (default 5,000,000) |
+| `--instruction-limit N` | Shared budget for boot, then a fresh budget per frame (default 20,000,000) |
 | `-S, --screenshot PATH` | Write a PNG screenshot of the presented frame |
 | `--press FRAME:KEY` | Press a key at `FRAME`, released on the next frame; repeatable |
 

@@ -14,6 +14,7 @@ pub(super) struct Cpu {
     z: bool,
     c: bool,
     v: bool,
+    q: bool,
 }
 
 fn sign(value: u32, bits: u32) -> u32 {
@@ -218,6 +219,7 @@ impl Cpu {
                 | (self.z as u32) << 30
                 | (self.c as u32) << 29
                 | (self.v as u32) << 28
+                | (self.q as u32) << 27
                 | 0x10;
         } else if code & 0x0fff_fff0 == 0x0128_f000 || code & 0x0fff_f000 == 0x0328_f000 {
             let x = operand().0;
@@ -225,6 +227,21 @@ impl Cpu {
             self.z = x & (1 << 30) != 0;
             self.c = x & (1 << 29) != 0;
             self.v = x & (1 << 28) != 0;
+            self.q = x & (1 << 27) != 0;
+        } else if code & 0x0ff0_f090 == 0x0160_0080 || code & 0x0ff0_0090 == 0x0100_0080 {
+            // SMULxy and SMLAxy select a signed halfword from each operand.
+            if [rn, rs, rm, rd].contains(&PC) {
+                return Err(bad());
+            }
+            let half = |x: u32, top| (if top { x >> 16 } else { x }) as i16 as i32;
+            let product = half(self.r[rm], bit(5)) * half(self.r[rs], bit(6));
+            self.r[rn] = if bit(22) {
+                product as u32
+            } else {
+                let (sum, overflow) = product.overflowing_add(self.r[rd] as i32);
+                self.q |= overflow;
+                sum as u32
+            };
         } else if code & 0x0fc0_00f0 == 0x90 || code & 0x0f80_00f0 == 0x0080_0090 {
             if [rn, rd, rs, rm].contains(&PC) {
                 return Err(bad());
@@ -266,6 +283,16 @@ impl Cpu {
                 let k = match ((op >> 5) & 3, s) {
                     (1, false) => 1,
                     (1, true) => 5,
+                    (2 | 3, false) if rd.is_multiple_of(2) && rd < LR => {
+                        if (!bit(24) && bit(21)) || (!bit(22) && rm == PC) {
+                            return Err(bad());
+                        }
+                        if bit(5) {
+                            8
+                        } else {
+                            9
+                        }
+                    }
                     (2, true) => 3,
                     (3, true) => 7,
                     _ => return Err(bad()),
@@ -299,7 +326,16 @@ impl Cpu {
             } else {
                 base.wrapping_sub(offset)
             };
-            self.transfer(m, kind, rd, if bit(24) { end } else { base })?;
+            let addr = if bit(24) { end } else { base };
+            if kind >= 8 {
+                // STRD / LDRD transfer a consecutive pair, low register first.
+                if writeback && rn == rd + 1 {
+                    return Err(bad());
+                }
+                self.block(m, 3 << rd, addr, kind == 9)?;
+            } else {
+                self.transfer(m, kind, rd, addr)?;
+            }
             if writeback {
                 self.r[rn] = end
             }
@@ -823,5 +859,36 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn signed_halfword_multiply_and_sticky_saturation_flag() {
+        let (mut cpu, mut m) = setup(false);
+        cpu.r[0] = 0xfffe_0003;
+        cpu.r[1] = 0x0004_fffb;
+        execute(&mut cpu, &mut m, 0xe162_01e0); // SMULTT r2, r0, r1
+        assert_eq!(cpu.r[2] as i32, -8);
+        cpu.r[3] = i32::MIN as u32;
+        execute(&mut cpu, &mut m, 0xe104_3180); // SMLABB r4, r0, r1, r3
+        assert_eq!(cpu.r[4], 0x7fff_fff1);
+        execute(&mut cpu, &mut m, 0xe105_2180);
+        execute(&mut cpu, &mut m, 0xe10f_6000); // MRS r6, CPSR
+        assert_ne!(cpu.r[6] & (1 << 27), 0);
+        execute(&mut cpu, &mut m, 0xe328_f000);
+        execute(&mut cpu, &mut m, 0xe10f_6000);
+        assert_eq!(cpu.r[6] & (1 << 27), 0);
+    }
+
+    #[test]
+    fn doubleword_transfer_preserves_register_order_and_writeback() {
+        let (mut cpu, mut m) = setup(false);
+        cpu.r[..3].copy_from_slice(&[0x1234, 0x5678, 0x300]);
+        execute(&mut cpu, &mut m, 0xe1e2_00f8); // STRD r0, r1, [r2, #8]!
+        assert_eq!(cpu.r[2], 0x308);
+        assert_eq!(m.word(0x308).unwrap(), 0x1234);
+        assert_eq!(m.word(0x30c).unwrap(), 0x5678);
+        execute(&mut cpu, &mut m, 0xe042_40d8); // LDRD r4, r5, [r2], #-8
+        assert_eq!(&cpu.r[4..6], &[0x1234, 0x5678]);
+        assert_eq!(cpu.r[2], 0x300);
     }
 }

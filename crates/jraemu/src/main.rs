@@ -98,11 +98,11 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    machine.boot(5_000_000)?;
+    machine.boot(jraemu_core::DEFAULT_INSTRUCTION_LIMIT)?;
 
     if args.headless {
         for _ in 0..args.frames {
-            machine.run_frame(5_000_000)?;
+            machine.run_frame(jraemu_core::DEFAULT_INSTRUCTION_LIMIT)?;
         }
         if let Some(path) = &args.screenshot {
             anyhow::ensure!(
@@ -238,7 +238,7 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
         window
             .update_with_buffer(&buffer, w, h)
             .context("failed to update window")?;
-        machine.run_frame(5_000_000)?;
+        machine.run_frame(jraemu_core::DEFAULT_INSTRUCTION_LIMIT)?;
     }
     Ok(())
 }

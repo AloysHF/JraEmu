@@ -48,7 +48,7 @@ param(
     [string]$GameDirectory,
     [string]$OutputDirectory = "",
     [string[]]$Press = @(),
-    [long]$InstructionLimit = 5000000,
+    [long]$InstructionLimit = 20000000,
     [string]$ReportPath = "",
     [switch]$NoRecipes
 )
@@ -124,6 +124,18 @@ foreach ($title in @(
     "xbqs_240320", "xqj_240320", "xyj_240320"
 )) {
     $recipes[$title] = @{ Frames = 200; Press = @("40:lsk") }
+}
+
+# Some titles finish loading the sound or touch prompt later.
+foreach ($title in @(
+    "god_2400320", "hybird_240320", "kxct_240320", "kxmc_240320",
+    "msbflzc2_240320", "msfind", "msfkkdc_240320", "mshlddz_240320",
+    "msjwt_240320", "msld_240400", "mssgws", "mstom", "msturn176"
+)) {
+    $recipes[$title] = @{ Frames = 320; Press = @("120:lsk") }
+}
+foreach ($title in @("hyxhsxy_240320", "hyxssjx_240320", "msslug")) {
+    $recipes[$title] = @{ Frames = 500; Press = @("260:lsk") }
 }
 
 function Get-CaptureRecipe($Application) {

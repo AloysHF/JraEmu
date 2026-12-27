@@ -16,6 +16,9 @@
 
   // Each entry matches one verified capture under docs/images/.
   var GAMES = [
+    { zh: "CS（关卡内）", en: "CS (in-level)", img: "images/cs_level.png", status: "gameplay",
+      dzh: "第 40 帧按左软键，第 220 帧按确认键。第 400 帧可见角色、敌人和生命值。",
+      den: "Press the left soft key at frame 40 and OK at frame 220. Frame 400 shows the player, an enemy and a health bar." },
     { zh: "斗地主", en: "Dou Dizhu", img: "images/ddz_240320.png", status: "menu",
       dzh: "脚本软键（40:lsk）后进入插画主菜单，渲染 362 种颜色。",
       den: "Illustrated main menu after a scripted soft key (40:lsk), with 362 colors." },

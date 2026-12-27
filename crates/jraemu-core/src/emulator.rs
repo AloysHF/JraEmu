@@ -12,6 +12,9 @@ use crate::save_state::{self, Snapshot};
 /// Emulator frame rate. The apple platform presents a 30 Hz display.
 pub const FRAME_RATE: f64 = 30.0;
 
+/// Default shared instruction budget for boot and for each subsequent frame.
+pub const DEFAULT_INSTRUCTION_LIMIT: u64 = 20_000_000;
+
 /// The state of a loaded application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MachineState {

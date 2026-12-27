@@ -638,7 +638,7 @@ pub unsafe extern "C" fn retro_load_game(game: *const retro_game_info) -> bool {
                 log::error!("failed to load application: {e}");
                 return false;
             }
-            if let Err(e) = c.machine.boot(5_000_000) {
+            if let Err(e) = c.machine.boot(jraemu_core::DEFAULT_INSTRUCTION_LIMIT) {
                 log::error!("failed to boot application: {e}");
                 return false;
             }
@@ -707,7 +707,7 @@ pub unsafe extern "C" fn retro_run() {
                 }
             }
             update_input(c);
-            if let Err(error) = c.machine.run_frame(5_000_000) {
+            if let Err(error) = c.machine.run_frame(jraemu_core::DEFAULT_INSTRUCTION_LIMIT) {
                 log::error!("frame failed: {error}");
             }
             let res = c.machine.screen.resolution;

@@ -38,7 +38,7 @@ Save-state envelopes use the `JRASTAT` magic.
 > schedules and known limitations. The standalone window and the libretro core
 > both drive the native runtime and accept keyboard and RetroPad input; the
 > browser/EmulatorJS build inherits the core but remains experimental. Audio
-> output and network services are not implemented.
+> output and live network access are unavailable.
 
 ## Features
 
@@ -46,7 +46,8 @@ Save-state envelopes use the `JRASTAT` magic.
 
 - **Package readers** — `.jra` ZIP archives and on-device `apple/`
   application directories, with an in-memory sandboxed guest filesystem
-  (ASCII case-insensitive, slash-normalized paths)
+  (ASCII case-insensitive, slash-normalized paths). Temporary guest files
+  live in memory until the runtime is dropped
 - **Manifest and signature parsing** — `.aif` TLV manifest (name, application
   ID, entry point, icon, version) and `.sig` metadata matching
 - **Entry decoding** — `apple_data` decryption, `app.eda` XOR decoding,
@@ -54,18 +55,19 @@ Save-state envelopes use the `JRASTAT` magic.
 - **Bundle and resource recognizers** — `FA1CE101` bundle checksums and
   members, `AEDL` containers, `ansic.bin` bitmap fonts and `apg/` chunks
 - **ARMv5/Thumb interpreter** — pure-Rust user-mode execution with condition
-  flags, shifts, multiply, single/block transfers, interworking branches and
-  typed halts for unsupported encodings
+  flags, shifts, signed halfword multiply, doubleword and block transfers,
+  interworking branches and typed halts for unsupported encodings
 - **Native boot and platform bridge** — guest heap and stack, relocation,
   `IShell`/`IFile`/`IDisplay`/`IBitmap`/`INetMgr`/`ITapi`/`IMedia`/`IGraphics`/
   `IThread` service tables, helper and OS tables, and deterministic timer
-  callbacks at 30 Hz virtual time
+  callbacks at 30 Hz virtual time. The default budget is 20 million instructions
+  for boot and another 20 million for each frame
 - **Input and events** — keypad state model, key delivery through SXMOBI
   events, and queued `IShell_SendEvent` dispatch
 - **IThread coroutines** — cooperative worker threads resumed by guest timers
 - **Rendering** — PNG resource decoding into RGB565 guest bitmaps, clipping,
-  binary transparency, copy/rect/line blits, UCS-2 text through `unifont`
-  substitute glyphs, and full-screen presentation at 240×320 (plus 240×400 and
+  binary transparency, mirrored and rotated blits, rectangles, lines, UCS-2
+  text through `unifont` substitute glyphs, and full-screen presentation at 240×320 (plus 240×400 and
   176×220 variants)
 - **Standalone frontend** — the `jraemu` binary opens a scaled minifb window at
   30 fps, maps host keyboard and physical gamepad input onto the 19-key phone
@@ -137,7 +139,7 @@ The dedicated harness runs a fixed schedule and writes the presented frame:
 
 ```bash
 cargo run --release -p jraemu-tools --bin jra_headless -- \
-  path/to/apple/ddz_240320 --frames 120 --instruction-limit 5000000 \
+  path/to/apple/ddz_240320 --frames 120 --instruction-limit 20000000 \
   --press 40:lsk -S ddz.png
 ```
 
@@ -213,9 +215,10 @@ boot protocol and runtime services.
 ## Game Compatibility
 
 The [compatibility table](docs/Game-Compatibility.md) covers 63 installed
-applications and 41 corresponding `.jra` archives. Headless runs captured
-nonblank frames for 27 installations and 22 archives. The table includes
-input schedules, screenshots and diagnostics for every failed capture.
+applications and 41 corresponding `.jra` archives. All 104 inputs completed
+both the idle and scripted headless runs. 62 installations and all 41
+archives presented nonblank frames. The table includes the input schedules
+and screenshots. A successful capture does not establish full playability.
 
 | Application | Status | Verified result |
 |---|---|---|
@@ -225,7 +228,7 @@ input schedules, screenshots and diagnostics for every failed capture.
 | `ddz_240320` | Menu | Left soft key opens the illustrated 斗地主 menu |
 | `fish_240320` | Dialog | 开始游戏 opens a module update that needs network access |
 | `bsfb_240320` | Menu | Left soft key advances past the music prompt to 宝石风暴 |
-| `cs_240320` | Menu | Start reaches an unsupported service after the main menu |
+| `cs_240320` | In-game | OK opens a level with a health bar and an enemy |
 | `umbookdown` | No capture | Requests a second applet and presents no frame |
 
 Verified framebuffer captures live under [docs/images/](docs/images). Format
