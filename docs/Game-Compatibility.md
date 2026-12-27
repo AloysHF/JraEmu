@@ -1,24 +1,24 @@
 # Game Compatibility
 
-All **104 inputs** completed their scheduled frames. **62 of 63 installations**
-and **all 41 archives** produced a nonblank screenshot. The only application
-without a display update, `umbookdown`, requests another applet.
+All **63 installed directories** and **41 archives** produced nonblank
+screenshots in both the idle and scripted runs. One launcher, `umbookdown`,
+requires the separately installed `umbook` reader to display a screen.
 
 Scripted input reached a race in **Speed Addict II**, placed a sunflower in
 **植物大战僵尸** and opened a level in **CS**. A title screen, menu or offline
 error confirms only the screen shown. No full playthrough has been verified.
 
 [In-game actions](#in-game-actions) · [Menus](#menus-and-dialogs) ·
-[Timed captures](#timed-captures) · [Startup prompts](#startup-prompts) · [No capture](#no-capture) ·
+[Timed captures](#timed-captures) · [Startup prompts](#startup-prompts) · [Applet launch](#applet-launch) ·
 [Reproduce](#reproducing-the-results)
 
 ## Test coverage
 
 | Input | Tested | Nonblank capture | No display update | Execution stopped |
 | --- | ---: | ---: | ---: | ---: |
-| Installed directory | 63 | 62 | 1 | 0 |
+| Installed directory | 63 | 63 | 0 | 0 |
 | `.jra` archive | 41 | 41 | 0 | 0 |
-| **Total** | **104** | **103** | **1** | **0** |
+| **Total** | **104** | **104** | **0** | **0** |
 
 Each row below identifies an installation. A value in **Archive** gives
 the first 12 hex digits of the corresponding `.jra` SHA-256. A dash means
@@ -163,17 +163,29 @@ These captures show an unanswered purchase prompt. Payment and access beyond the
 | `gamelqxh_240` | `775b3d2b3ab3` | <img src="images/gamelqxh_240.png" width="120" alt="Purchase confirmation"> | 200 | Idle | A 4-yuan purchase prompt offers permanent access. |
 | `gamesg_240` | `352b0f356628` | <img src="images/gamesg_240.png" width="120" alt="三国之一统天下 purchase prompt"> | 200 | Idle | 三国之一统天下 — the prompt lists a 4-yuan charge and two soft keys. |
 
-## No capture
+## Applet launch
 
-| Application | Archive | Observed result |
-| --- | --- | --- |
-| `umbookdown` | — | 200 idle frames completed with zero display updates. The application requests applet `0x030000ed` through `IShell_StartApplet`. Applet switching is unavailable. |
+| Application | Archive | Screenshot | Frames | Input | Verified result |
+| --- | --- | --- | ---: | --- | --- |
+| `umbookdown` | — | <img src="images/umbookdown.png" width="120" alt="Reader settings with theme selection highlighted"> | 200 | `100:rsk` `130:left` `160:left` | The launcher starts `umbook`. The right soft key dismisses the offline prompt and two Left presses select Settings. |
+
+The launcher requests application ID `0x030000ed` through `IShell_StartApplet`.
+With the reader registered, 200 idle frames produce four updates and the
+[same screen](images/umbook.png) as launching the reader directly. The
+scripted run produces nine updates. The launcher alone draws no screen.
+
+```bash
+cargo run --release -p jraemu-tools --bin jra_headless -- \
+  path/to/apple/umbookdown --applet path/to/apple/umbook --frames 200 \
+  --press 100:rsk --press 130:left --press 160:left -S umbookdown.png
+```
 
 ## Reproducing the results
 
 Supply your own application directories or archives. Run the [batch script](../scripts/batch-screenshots.ps1)
 from the repository root in PowerShell. Use a separate output directory
-for the 200-frame idle comparison.
+for the 200-frame idle comparison. Both runs register the reader when
+`umbookdown` and `umbook` are sibling installations under the selected directory.
 
 ```powershell
 ./scripts/batch-screenshots.ps1 -GameDirectory ./apple -OutputDirectory ./out/scripted -ReportPath ./out/scripted.json

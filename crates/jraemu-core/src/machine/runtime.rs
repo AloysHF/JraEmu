@@ -2,7 +2,7 @@
 //! this guest map. Only table offsets and object layouts belong to the ABI.
 use super::{cpu::Cpu, heap::Heap, memory::Memory, InputState, JraKey, MemoryVfs, Screen};
 use crate::{JraError, JraMachine, Result};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const HELPER: u32 = 0x10000;
 const SHELL: u32 = 0x11000;
@@ -81,6 +81,12 @@ impl Call {
     }
 }
 
+pub(crate) struct Launch {
+    pub id: u32,
+    mode: u32,
+    argument: Option<Vec<u8>>,
+}
+
 pub(crate) struct Runtime {
     cpu: Cpu,
     mem: Memory,
@@ -90,6 +96,8 @@ pub(crate) struct Runtime {
     ticks: u64,
     timers: Vec<(u64, u32, u32)>,
     messages: VecDeque<(u32, u32, u32)>,
+    available: BTreeSet<u32>,
+    launch: Option<Launch>,
     network_callbacks: VecDeque<network::Pending>,
     threads: Vec<u32>,
     thread_cpus: BTreeMap<u32, Cpu>,
@@ -139,6 +147,8 @@ impl Runtime {
             ticks: 0,
             timers: vec![],
             messages: VecDeque::new(),
+            available: BTreeSet::new(),
+            launch: None,
             network_callbacks: VecDeque::new(),
             threads: vec![],
             thread_cpus: BTreeMap::new(),
@@ -182,7 +192,13 @@ impl Runtime {
         Ok(())
     }
 
-    pub fn boot(machine: &JraMachine, screen: &mut Screen, mut budget: u64) -> Result<Self> {
+    pub fn boot(
+        machine: &JraMachine,
+        screen: &mut Screen,
+        mut budget: u64,
+        launch: Option<Launch>,
+        applets: impl Iterator<Item = u32>,
+    ) -> Result<Self> {
         let image = machine.prepare_entry(0x10009c, SHELL, HELPER, MODULE)?;
         let id = machine
             .aif
@@ -190,6 +206,7 @@ impl Runtime {
             .and_then(|a| a.app_id())
             .ok_or_else(|| JraError::InvalidManifest("missing application ID".into()))?;
         let mut rt = Self::new()?;
+        rt.available.extend(applets.filter(|&other| other != id));
         rt.mem.map(image.base, image.bytes.len(), true, true)?;
         rt.mem
             .write(image.base, image.bytes.len())?
@@ -197,6 +214,20 @@ impl Runtime {
         rt.mem.put(DISPLAY + 8, BITMAP)?;
         rt.set_app_info(id, &machine.name)?;
         rt.mem.put(EVENT + 4, id)?;
+        if let Some(request) = launch {
+            rt.mem.put(EVENT, request.mode)?;
+            if let Some(bytes) = request.argument {
+                let ptr = rt.heap.alloc(&mut rt.mem, bytes.len() as u32, true)?;
+                if ptr == 0 {
+                    return Err(JraError::Guest {
+                        stage: "startup argument allocation",
+                        code: 2,
+                    });
+                }
+                rt.mem.write(ptr, bytes.len())?.copy_from_slice(&bytes);
+                rt.mem.put(EVENT + 0x14, ptr)?;
+            }
+        }
         rt.mem.put(
             EVENT + 16,
             screen.resolution.width as u32 | ((screen.resolution.height as u32) << 16),
@@ -278,7 +309,7 @@ impl Runtime {
         screen: &mut Screen,
         input: &InputState,
         mut budget: u64,
-    ) -> Result<()> {
+    ) -> Result<Option<(Launch, u64)>> {
         self.ticks += 1;
         self.deliver_keys(input, fs, screen, &mut budget)?;
         self.deliver_pointer(input, fs, screen, &mut budget)?;
@@ -303,7 +334,8 @@ impl Runtime {
             self.dispatch_messages(fs, screen, &mut budget)?;
             self.run_threads(fs, screen, &mut budget)?;
         }
-        Ok(())
+        // Hand off at the frame boundary, after the caller has unwound.
+        Ok(self.launch.take().map(|request| (request, budget)))
     }
 
     fn dispatch_messages(
@@ -592,8 +624,33 @@ impl Runtime {
                 Ok(1)
             }
             (ISHELL, 0x14) => {
-                log::debug!("start applet {b:#x} {c:#x} {d:#x} unavailable");
-                Ok(1)
+                if b == 0 || self.launch.is_some() {
+                    return Ok(1);
+                }
+                if !self.available.contains(&b) {
+                    log::debug!("applet {b:#x} is not registered");
+                    return Ok(0x101);
+                }
+                let mode = match c {
+                    0x10 => 1,
+                    0x20 => 2,
+                    _ => 0,
+                };
+                // The caller can reuse its buffer as soon as StartApplet returns.
+                let argument = if d == 0 {
+                    None
+                } else {
+                    let mut bytes = string_bytes(m, d)?;
+                    bytes.push(0);
+                    Some(bytes)
+                };
+                log::debug!("queued applet {b:#x} mode {mode}");
+                self.launch = Some(Launch {
+                    id: b,
+                    mode,
+                    argument,
+                });
+                Ok(0)
             }
             (ISHELL, 0x18) => Ok(0),
             (ISHELL, 0x1c) => Ok(0),
@@ -759,12 +816,16 @@ impl Runtime {
 }
 
 fn cstring(m: &Memory, p: u32) -> Result<String> {
+    String::from_utf8(string_bytes(m, p)?)
+        .map_err(|_| JraError::Decode("guest string encoding".into()))
+}
+
+fn string_bytes(m: &Memory, p: u32) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     for i in 0..4096 {
         let x = m.byte(p.wrapping_add(i))?;
         if x == 0 {
-            return String::from_utf8(bytes)
-                .map_err(|_| JraError::Decode("guest string encoding".into()));
+            return Ok(bytes);
         }
         bytes.push(x);
     }
@@ -962,6 +1023,22 @@ mod tests {
         );
         assert_eq!(rt.mem.word(MODULE).unwrap(), BITMAP);
         assert_eq!(rt.mem.word(BITMAP + 4).unwrap(), 2);
+    }
+
+    #[test]
+    fn start_applet_requires_registration_and_copies_the_argument() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let args = [SHELL, 42, 0x10, MODULE];
+        assert_eq!(invoke(&mut rt, &fs, ISHELL, 0x14, args).unwrap(), 0x101);
+        assert!(rt.launch.is_none());
+        rt.available.insert(42);
+        rt.mem.put(MODULE, 0x00ff_6261).unwrap();
+        assert_eq!(invoke(&mut rt, &fs, ISHELL, 0x14, args).unwrap(), 0);
+        rt.mem.put(MODULE, 0).unwrap();
+        let launch = rt.launch.unwrap();
+        assert_eq!((launch.id, launch.mode), (42, 1));
+        assert_eq!(launch.argument.unwrap(), b"ab\xff\0");
     }
 
     #[test]

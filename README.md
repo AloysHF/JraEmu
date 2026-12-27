@@ -62,6 +62,8 @@ Save-state envelopes use the `JRASTAT` magic.
   `IThread` service tables, helper and OS tables, and deterministic timer
   callbacks at 30 Hz virtual time. The default budget is 20 million instructions
   for boot and another 20 million for each frame
+- **Applet launch** — the standalone and headless frontends can register
+  additional installed directories by manifest ID for one-way launches
 - **Input and events** — keypad state model, key delivery through SXMOBI
   events, and queued `IShell_SendEvent` dispatch
 - **IThread coroutines** — cooperative worker threads resumed by guest timers
@@ -98,7 +100,7 @@ Save-state envelopes use the `JRASTAT` magic.
 - **Audio** — `IMedia` playback state exists, but no PCM/MIDI output is mixed
 - **Network services** — the offline network manager and telephony stubs stay
   offline; online updater flows need a transport
-- **Broader compatibility** — multi-applet switching (`IShell_StartApplet`),
+- **Broader compatibility** — returning to suspended applets,
   remaining service calls and additional titles
 
 ## Usage
@@ -148,6 +150,10 @@ cargo run --release -p jraemu-tools --bin jra_headless -- \
 `star` and `pound`. Screenshots require the guest to have presented at least
 one frame. Unsupported instructions, service calls and exhausted budgets stop
 execution with a descriptive error.
+
+For launchers, pass `--applet DIR` once per installed target to either
+`jraemu` or `jra_headless`. The [reader example](docs/Game-Compatibility.md#applet-launch)
+shows how to register a target and navigate after launch.
 
 ### RetroArch
 
@@ -216,9 +222,10 @@ boot protocol and runtime services.
 
 The [compatibility table](docs/Game-Compatibility.md) covers 63 installed
 applications and 41 corresponding `.jra` archives. All 104 inputs completed
-both the idle and scripted headless runs. 62 installations and all 41
-archives presented nonblank frames. The table includes the input schedules
-and screenshots. A successful capture does not establish full playability.
+both the idle and scripted headless runs with nonblank frames. The book
+launcher requires the reader to be registered as a companion. The table
+includes input schedules and screenshots. A successful capture does not
+establish full playability.
 
 | Application | Status | Verified result |
 |---|---|---|
@@ -229,7 +236,7 @@ and screenshots. A successful capture does not establish full playability.
 | `fish_240320` | Dialog | 开始游戏 opens a module update that needs network access |
 | `bsfb_240320` | Menu | Left soft key advances past the music prompt to 宝石风暴 |
 | `cs_240320` | In-game | OK opens a level with a health bar and an enemy |
-| `umbookdown` | No capture | Requests a second applet and presents no frame |
+| `umbookdown` | Settings | Starts the registered `umbook` reader and opens Settings |
 
 Verified framebuffer captures live under [docs/images/](docs/images). Format
 tests parse 63 manifests/entries and decode 62 `app.eda` modules; those counts

@@ -133,6 +133,13 @@ The common bootstrap clones the helper, replaces its `+0xc0` callback, and
 calls the EDA entry at body `+0x788`. The shell queues event zero. The
 process manager calls applet vtable + 8 with `(applet, event, parameter, data)`.
 
+For an ID-based launch, the startup event points to a 24-byte record.
+Its first two words hold the mode and target application ID. Launch flags
+`0x10` and `0x20` select modes 1 and 2 respectively. The default is 0.
+The screen width and height are 16-bit fields at `+0x10` and `+0x12`.
+The pointer at `+0x14` is null or refers to a copy of the null-terminated
+argument in the target's memory.
+
 | Interface | Offset | Observed use |
 |---|---|---|
 | OS | `0x434`, `0x43c`, `0x440` | Parse signature, decrypt entry, initializer data pointer |
@@ -140,6 +147,7 @@ process manager calls applet vtable + 8 with `(applet, event, parameter, data)`.
 | Helper | `0x00`, `0x04` | Memory move and fill via OS `0x10`, `0x14` |
 | Helper | `0x8c`, `0xc0` | Core version and current app instance |
 | Shell | `0x00`, `0x08`, `0xb0` | AddRef, CreateInstance, GetDeviceInfoEx |
+| Shell | `0x14` | StartApplet(shell, application ID, flags, argument) |
 | File manager | `0x08`, `0x0c` | Open and get info. The loader reads size at info + 8 |
 | File | `0x0c`, `0x04` | Read and release |
 

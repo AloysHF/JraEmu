@@ -33,6 +33,7 @@
 
 .PARAMETER NoRecipes
     Use Frames and Press for all inputs, ignoring the built-in schedules.
+    Installed applet dependencies remain available.
 
 .PARAMETER Press
     Repeatable frame:key schedule applied to packages without their own
@@ -96,6 +97,7 @@ if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
 # docs/Game-Compatibility.md.
 $recipes = @{
     "abook"        = @{ Frames = 60;  Press = @() }
+    "umbookdown"   = @{ Frames = 200; Press = @("100:rsk", "130:left", "160:left") }
     "ddz_240320"   = @{ Frames = 120; Press = @("40:lsk") }
     "zwjs_240320"  = @{
         Frames = 630
@@ -200,6 +202,10 @@ if ($packages.Count) {
 
 $applications = @($applications | Sort-Object Name, Path)
 
+# Mount only declared companions found in the selected installation tree.
+# The guest chooses the registered applet by manifest ID.
+$companions = @{ "umbookdown" = "umbook" }
+
 if ($applications.Count -eq 0) {
     Write-Warning "No .jra packages or .aif applications found under $GameDirectory"
     exit 0
@@ -237,6 +243,11 @@ $corpusRoot = (Resolve-Path -LiteralPath $GameDirectory).Path.TrimEnd([char[]]"\
 
 foreach ($application in $applications) {
     $baseName = $application.Name
+    $applet = $null
+    if ($application.Kind -eq "directory" -and $companions.ContainsKey($baseName)) {
+        $sibling = Join-Path (Split-Path -Parent $application.Path) $companions[$baseName]
+        if ($seenDirectories.Contains($sibling)) { $applet = $sibling }
+    }
     $recipe = Get-CaptureRecipe $application
     $captureFrames = if ($recipe.ContainsKey("Frames")) { $recipe["Frames"] } else { $Frames }
     $capturePress = if ($recipe.ContainsKey("Press")) {
@@ -275,6 +286,7 @@ foreach ($application in $applications) {
             "--frames", $captureFrames,
             "--instruction-limit", $InstructionLimit,
             "--screenshot", $outPath)
+        if ($applet) { $captureArgs += @("--applet", $applet) }
         foreach ($pressSpec in $pressList) {
             $captureArgs += @("--press", $pressSpec)
         }
@@ -331,6 +343,7 @@ foreach ($application in $applications) {
             (Get-FileHash -LiteralPath $application.Path -Algorithm SHA256).Hash.ToLowerInvariant()
         }
         path = $application.Path
+        applet = $applet
         frames = $captureFrames
         instruction_limit = $InstructionLimit
         presses = @($pressList)

@@ -294,3 +294,32 @@ fn installed_applications_complete_200_idle_frames() {
         assert_eq!(machine.frame(), 200);
     }
 }
+
+#[test]
+#[ignore = "requires the installed book launcher and reader"]
+fn book_launcher_opens_reader_settings() {
+    use jraemu_core::{JraKey, DEFAULT_INSTRUCTION_LIMIT};
+
+    let root = corpus_root();
+    let mut machine = JraMachine::new();
+    machine.load_directory(&root.join("umbookdown")).unwrap();
+    let mut reader = JraMachine::new();
+    reader.load_directory(&root.join("umbook")).unwrap();
+    machine.register_applet(reader).unwrap();
+    machine.boot(DEFAULT_INSTRUCTION_LIMIT).unwrap();
+    for frame in 0..200 {
+        machine.input.set(JraKey::RightSoft, frame == 100);
+        machine.input.set(JraKey::Left, matches!(frame, 130 | 160));
+        machine.run_frame(DEFAULT_INSTRUCTION_LIMIT).unwrap();
+    }
+    assert_eq!(machine.aif.as_ref().unwrap().app_id(), Some(0x0300_00ed));
+    assert_eq!(machine.frame(), 200);
+    assert_eq!(machine.presentations(), 9);
+    let pixels: Vec<_> = machine
+        .screen
+        .pixels
+        .iter()
+        .flat_map(|p| p.to_le_bytes())
+        .collect();
+    assert_eq!(crc32fast::hash(&pixels), 0x648b_7608);
+}

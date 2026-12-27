@@ -168,10 +168,19 @@ fixed 8×16 and 16×16 glyphs. Only the observed text mode and a subset of raste
   unobserved graphics modes, audio hardware and online services remain outside
   the implemented surface and stop execution with typed errors instead of
   being silently ignored.
-- **Single applet**: `IShell_StartApplet` requests that would switch to another
-  applet are not supported by the single-application runtime.
+- **Applet launch** — `JraMachine::register_applet` registers a loaded target
+  before boot. `IShell_StartApplet` looks up its manifest ID and copies the
+  argument bytes. The target boots at the frame boundary using the remaining
+  instruction budget and its own memory and files. The start event carries
+  the mode, application ID, screen dimensions and a guest pointer to the
+  copied string. The frame count, input and last displayed image carry over.
+  The previous runtime is discarded. Resuming suspended callers and launching
+  an unregistered target are unsupported.
 
 ## Frontends
+
+The standalone and headless tools register installed targets with the
+repeatable `--applet DIR` option. Libretro loads a single package.
 
 - **Standalone** (`crates/jraemu`): the `jraemu` binary. Opens a scaled minifb
   window at 30 fps, maps host keyboard and physical gamepad (RetroPad layout)

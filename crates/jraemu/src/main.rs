@@ -18,6 +18,10 @@ struct Args {
     #[arg(value_name = "PATH")]
     path: PathBuf,
 
+    /// Register an installed directory as a StartApplet target (repeatable)
+    #[arg(long, value_name = "DIR")]
+    applet: Vec<PathBuf>,
+
     /// Window scale factor (integer)
     #[arg(long, default_value_t = 1)]
     scale: usize,
@@ -74,6 +78,13 @@ fn load_machine(args: &Args) -> Result<JraMachine> {
         machine
             .load_package(&pkg)
             .with_context(|| format!("loading {}", args.path.display()))?;
+    }
+    for path in &args.applet {
+        let mut target = JraMachine::new();
+        target
+            .load_directory(path)
+            .with_context(|| format!("loading applet {}", path.display()))?;
+        machine.register_applet(target)?;
     }
     Ok(machine)
 }

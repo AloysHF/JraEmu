@@ -12,6 +12,10 @@ struct Args {
     #[arg(value_name = "PATH")]
     path: PathBuf,
 
+    /// Register an installed directory as a StartApplet target (repeatable)
+    #[arg(long, value_name = "DIR")]
+    applet: Vec<PathBuf>,
+
     /// Number of frames to run
     #[arg(long, default_value_t = 60)]
     frames: u64,
@@ -41,6 +45,13 @@ impl Args {
             machine
                 .load_package(&pkg)
                 .with_context(|| format!("loading {}", self.path.display()))?;
+        }
+        for path in &self.applet {
+            let mut target = JraMachine::new();
+            target
+                .load_directory(path)
+                .with_context(|| format!("loading applet {}", path.display()))?;
+            machine.register_applet(target)?;
         }
         Ok(machine)
     }

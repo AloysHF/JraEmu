@@ -36,6 +36,7 @@ pub struct JraMachine {
     pub block: Vec<u8>,
     signature: Vec<u8>,
     pub(crate) fs: MemoryVfs,
+    applets: std::collections::BTreeMap<u32, JraMachine>,
     runtime: Option<Runtime>,
     frame: u64,
     pc: u32,
@@ -79,6 +80,7 @@ impl JraMachine {
             block: Vec::new(),
             signature: Vec::new(),
             fs: MemoryVfs::new(),
+            applets: Default::default(),
             runtime: None,
             frame: 0,
             pc: 0,
@@ -165,6 +167,7 @@ impl JraMachine {
         let block = optional(aif.entry_point.as_deref().unwrap_or("game.bin"));
         let program = optional("app.eda");
         self.fs = fs;
+        self.applets.clear();
         self.runtime = None;
         self.frame = 0;
         self.input = InputState::default();
@@ -207,6 +210,33 @@ impl JraMachine {
         loader::load(&Module::parse(&data)?, body_address, shell, helper, output)
     }
 
+    /// Register a loaded application for a one-way StartApplet handoff.
+    pub fn register_applet(&mut self, target: JraMachine) -> Result<()> {
+        if self.state != MachineState::Loaded
+            || target.state != MachineState::Loaded
+            || !target.applets.is_empty()
+        {
+            return Err(JraError::Unsupported(
+                "register loaded applets before boot".into(),
+            ));
+        }
+        let id = target
+            .aif
+            .as_ref()
+            .and_then(AifManifest::app_id)
+            .filter(|&id| id != 0)
+            .ok_or_else(|| JraError::InvalidManifest("missing applet ID".into()))?;
+        if self.aif.as_ref().and_then(AifManifest::app_id) == Some(id)
+            || self.applets.contains_key(&id)
+        {
+            return Err(JraError::InvalidManifest(format!(
+                "duplicate applet ID {id:#x}"
+            )));
+        }
+        self.applets.insert(id, target);
+        Ok(())
+    }
+
     /// Execute module creation and the startup event under one shared budget.
     pub fn boot(&mut self, instruction_limit: u64) -> Result<()> {
         if self.state != MachineState::Loaded {
@@ -214,7 +244,13 @@ impl JraMachine {
         }
         let mut screen = Screen::new(self.screen.resolution);
         screen.take_dirty();
-        self.runtime = Some(Runtime::boot(self, &mut screen, instruction_limit)?);
+        self.runtime = Some(Runtime::boot(
+            self,
+            &mut screen,
+            instruction_limit,
+            None,
+            self.applets.keys().copied(),
+        )?);
         self.frame = 0;
         self.screen = screen;
         self.state = MachineState::Booted;
@@ -226,7 +262,11 @@ impl JraMachine {
             .runtime
             .as_mut()
             .ok_or_else(|| JraError::Unsupported("machine is not booted".into()))?;
-        if let Err(error) = rt.frame(&self.fs, &mut self.screen, &self.input, instruction_limit) {
+        let result = rt.frame(&self.fs, &mut self.screen, &self.input, instruction_limit);
+        if let Err(error) = result.and_then(|launch| match launch {
+            Some((request, remaining)) => self.start_applet(request, remaining),
+            None => Ok(()),
+        }) {
             // A partially executed callback cannot be resumed as a fresh frame.
             self.runtime = None;
             self.state = MachineState::Loaded;
@@ -234,6 +274,39 @@ impl JraMachine {
         }
         self.frame = self.frame.wrapping_add(1);
         self.input.end_frame();
+        Ok(())
+    }
+
+    fn start_applet(
+        &mut self,
+        request: crate::machine::runtime::Launch,
+        remaining: u64,
+    ) -> Result<()> {
+        let id = request.id;
+        let target = self
+            .applets
+            .get(&id)
+            .ok_or_else(|| JraError::InvalidManifest(format!("unregistered applet {id:#x}")))?;
+        // Commit only after a successful boot. Keep the last presented frame
+        // until the new applet publishes its own surface.
+        let mut screen = self.screen.clone();
+        let mut rt = Runtime::boot(
+            target,
+            &mut screen,
+            remaining,
+            Some(request),
+            self.applets.keys().copied(),
+        )?;
+        let mut next = self.applets.remove(&id).unwrap();
+        next.applets = std::mem::take(&mut self.applets);
+        log::info!("started applet {id:#x} ({})", next.name);
+        rt.presentations += self.presentations();
+        next.runtime = Some(rt);
+        next.screen = screen;
+        next.frame = self.frame;
+        next.input = std::mem::take(&mut self.input);
+        next.state = MachineState::Booted;
+        *self = next;
         Ok(())
     }
 
@@ -322,19 +395,25 @@ mod tests {
     }
 
     fn signed_machine(words: &[u32]) -> JraMachine {
+        signed_application(42, words)
+    }
+
+    fn signed_application(id: u32, words: &[u32]) -> JraMachine {
         let mut aif = b"aif\x10\x00\x00\x00\x04\x00\x00\x00demo".to_vec();
-        for word in [0x40u32, 4, 42, 0x50, 5] {
+        for word in [0x40u32, 4, id, 0x50, 5] {
             aif.extend(word.to_le_bytes());
         }
         aif.extend(b"x.bin");
-        let mut sig = vec![1, 16, 89, 0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 1, 6];
+        let mut sig = vec![1, 16, 89, 0, 0, 0];
+        sig.extend(id.to_le_bytes());
+        sig.extend([0, 0, 0, 0, 0, 1, 6]);
         sig.extend(b"x.bin\0");
         sig.extend([64, 0]);
         sig.extend([0; 64]);
         sig.extend([64, 0]);
         sig.extend([0; 64]);
         let mut encrypted: Vec<_> = words.iter().copied().flat_map(u32::to_le_bytes).collect();
-        apple_data::encrypt(42, &mut encrypted);
+        apple_data::encrypt(id, &mut encrypted);
         let mut machine = JraMachine::new();
         machine
             .load_files(&["demo.aif", "demo.sig", "x.bin"], |name| {
@@ -431,5 +510,52 @@ mod tests {
         machine.boot(32).unwrap();
         assert_eq!(machine.frame(), 0);
         assert_eq!(machine.presentations(), 0);
+    }
+
+    fn launcher() -> JraMachine {
+        signed_application(
+            41,
+            &[
+                0x10ffffff, 0x94, 0x64, 4, 0,
+                // Return module at +0x44 and applet at +0x54.
+                0xe28f103c, 0xe5821000, 0xe3a00000, 0xe12fff1e, 0xe28f003c, 0xe5830000, 0xe5801004,
+                0xe3a00000, 0xe12fff1e,
+                // Tail-call StartApplet(shell, 42, 0x20, "abc").
+                0xe5900004, 0xe3a0102a, 0xe3a02020, 0xe28f3008, 0xe590c000, 0xe59cc014, 0xe12fff1c,
+                0x00636261, 0x48, 0, 0, 0x10, 0x58, 0, 0, 0x24, 0x44, 0x50, 0x54, 0x60,
+            ],
+        )
+    }
+
+    #[test]
+    fn registered_applet_runs_its_own_timer_and_presents_on_the_same_timeline() {
+        let mut machine = launcher();
+        machine.screen = Screen::new(Resolution::new(7, 3));
+        machine.register_applet(timer_app()).unwrap();
+        assert!(machine.register_applet(timer_app()).is_err());
+        assert!(machine.register_applet(launcher()).is_err());
+        machine.boot(32).unwrap();
+        machine.run_frame(32).unwrap();
+        assert_eq!(machine.aif.as_ref().unwrap().app_id(), Some(42));
+        machine.run_frame(0).unwrap();
+        assert_eq!(machine.presentations(), 0);
+        machine.run_frame(100).unwrap();
+        assert_eq!(machine.frame(), 3);
+        assert_eq!(machine.presentations(), 1);
+        assert_eq!(machine.screen.pixels, [0xf800; 21]);
+    }
+
+    #[test]
+    fn failed_applet_boot_preserves_the_launcher_for_retry() {
+        let mut machine = launcher();
+        machine.register_applet(timer_app()).unwrap();
+        machine.boot(32).unwrap();
+        assert!(matches!(machine.run_frame(1), Err(JraError::Budget { .. })));
+        assert_eq!(machine.frame(), 0);
+        assert_eq!(machine.state(), MachineState::Loaded);
+        assert_eq!(machine.aif.as_ref().unwrap().app_id(), Some(41));
+        machine.boot(32).unwrap();
+        machine.run_frame(32).unwrap();
+        assert_eq!(machine.aif.as_ref().unwrap().app_id(), Some(42));
     }
 }
