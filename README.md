@@ -16,251 +16,38 @@
   <a href="https://qm.qq.com/q/LAO7DKAWUC"><img src="https://img.shields.io/badge/QQ%E7%BE%A4-Join%20Us-12B7F5?logo=tencent-qq&logoColor=white" alt="QQ Group"></a>
 </p>
 
-JraEmu is a Rust emulator for the **Youmi (悠米) / Mochang (摩畅) apple/JRA application platform** shipped on
-MediaTek (MTK) feature phones around 2010–2012. Applications are distributed as
-`.jra` ZIP packages and install into a `c:\apple\` directory on the handset.
-Each package carries an `.aif` TLV manifest, `.sig` signature metadata, an
-encrypted ARM/Thumb native entry (`apple_data`) and frequently a second-stage
-`app.eda` module, with graphics and fonts stored as PNG, `AEDL` containers,
-`ansic.bin` bitmap fonts and `apg/` chunks. JraEmu decodes these containers and
-executes the native code in a pure-Rust ARMv5/Thumb interpreter with a
-high-level emulation of the platform services.
-
-JraEmu uses the `jraemu` command, crate and libretro core identifiers.
-Save-state envelopes use the `JRASTAT` magic.
-
-## Status
-
-> **Experimental (version 0.1.0).** The pure-Rust runtime boots and renders
-> several system applications and games; scripted keypad input reaches menus
-> and in-level screens on verified titles. The [compatibility
-> list](docs/Game-Compatibility.md) records the tested packages, input
-> schedules and known limitations. The standalone window and the libretro core
-> both drive the native runtime and accept keyboard and RetroPad input; the
-> browser/EmulatorJS build inherits the core but remains experimental. Audio
-> output and network services are not implemented.
+JraEmu is a Rust emulator for the Youmi (悠米) / Mochang (摩畅) apple/JRA application platform shipped on MediaTek feature phones around 2010–2012. It decodes `.jra` ZIP packages and encrypted ARM/Thumb native entries, executes them in a pure-Rust interpreter with high-level platform services, and runs on the desktop, in RetroArch, and in the browser via EmulatorJS.
 
 ## Features
 
-### Implemented
+- **Package and manifest readers** — `.jra` ZIP archives, `c:\apple\` directories, `.aif` TLV manifests, `.sig` metadata, `apple_data` decryption, `app.eda` XOR decoding and `FA1CE101`/`AEDL`/`apg/` resources
+- **ARMv5/Thumb interpreter** — pure-Rust user-mode execution with interworking branches, condition flags and typed halts for unsupported encodings
+- **Native boot and platform bridge** — guest heap/stack, relocation, `IShell`/`IFile`/`IDisplay`/`IBitmap`/`IThread` and other service tables, SXMOBI key events and 30 Hz deterministic timers
+- **Rendering and input** — PNG-to-RGB565 bitmaps, clipping, blits, UCS-2 text, and keyboard, gamepad, touch and virtual-keypad input
+- **Frontends and tools** — standalone minifb window, libretro core, EmulatorJS WASM pipeline, plus `jra_info`, `jra_extract` and `jra_headless` with deterministic `--press` schedules and PNG capture
+- **Cross-platform builds** — Windows, Linux, macOS, Android, iOS, webOS, Nintendo Switch and WebAssembly
 
-- **Package readers** — `.jra` ZIP archives and on-device `apple/`
-  application directories, with an in-memory sandboxed guest filesystem
-  (ASCII case-insensitive, slash-normalized paths)
-- **Manifest and signature parsing** — `.aif` TLV manifest (name, application
-  ID, entry point, icon, version) and `.sig` metadata matching
-- **Entry decoding** — `apple_data` decryption, `app.eda` XOR decoding,
-  encrypted entry relocation, and native ARM image preparation
-- **Bundle and resource recognizers** — `FA1CE101` bundle checksums and
-  members, `AEDL` containers, `ansic.bin` bitmap fonts and `apg/` chunks
-- **ARMv5/Thumb interpreter** — pure-Rust user-mode execution with condition
-  flags, shifts, multiply, single/block transfers, interworking branches and
-  typed halts for unsupported encodings
-- **Native boot and platform bridge** — guest heap and stack, relocation,
-  `IShell`/`IFile`/`IDisplay`/`IBitmap`/`INetMgr`/`ITapi`/`IMedia`/`IGraphics`/
-  `IThread` service tables, helper and OS tables, and deterministic timer
-  callbacks at 30 Hz virtual time
-- **Input and events** — keypad state model, key delivery through SXMOBI
-  events, and queued `IShell_SendEvent` dispatch
-- **IThread coroutines** — cooperative worker threads resumed by guest timers
-- **Rendering** — PNG resource decoding into RGB565 guest bitmaps, clipping,
-  binary transparency, copy/rect/line blits, UCS-2 text through `unifont`
-  substitute glyphs, and full-screen presentation at 240×320 (plus 240×400 and
-  176×220 variants)
-- **Standalone frontend** — the `jraemu` binary opens a scaled minifb window at
-  30 fps, maps host keyboard and physical gamepad input onto the 19-key phone
-  keypad, forwards mouse/touch input on the game screen as guest pen events
-  (with `--remap GUEST_KEY:KEY` key remapping and an optional clickable
-  `--virtual-keypad` keypad), and offers package inspection, headless frame
-  stepping and PNG capture
-- **Headless harness and tools** — `jra_info`, `jra_extract` and `jra_headless`
-  with deterministic `--press FRAME:KEY` schedules and PNG screenshots
-- **Libretro ABI and packaging** — full `retro_*` entry points, package
-  loading, native runtime boot, RetroPad/analog stick, keyboard and pointer
-  input (guest touch and virtual keypad) forwarding, `Virtual Keypad` core
-  option, XRGB8888 frame presentation, core metadata, Android descriptor and
-  the Switch libnx feature gate
-- **EmulatorJS pipeline** — `scripts/build-emulatorjs-core.sh` links the wasm
-  staticlib into the EmulatorJS/RetroArch fork and packages the `.data` bundle
-- **Cross-platform builds** — Windows, Linux, macOS, Android, iOS, webOS,
-  Nintendo Switch and WebAssembly
+## Quick Start
 
-### Planned (Roadmap)
-
-- **Libretro completeness** — live save states; the native runtime boot and
-  RetroPad/keyboard/virtual-keypad forwarding are implemented
-- **Browser verification** — validate the EmulatorJS/WASM bundle now that the
-  libretro core boots the runtime
-- **Guest file persistence** — host-backed save files and content-bound
-  in-runtime save states
-- **Audio** — `IMedia` playback state exists, but no PCM/MIDI output is mixed
-- **Network services** — the offline network manager and telephony stubs stay
-  offline; online updater flows need a transport
-- **Broader compatibility** — multi-applet switching (`IShell_StartApplet`),
-  remaining service calls and additional titles
-
-## Usage
-
-### Interactive Window (Standalone Mode)
+Requires [Rust](https://www.rust-lang.org/tools/install) (stable); Linux desktop builds need X11/ALSA development packages. Game packages are not included; supply legally obtained `.jra` files.
 
 ```bash
-cargo run --release -p jraemu -- path/to/app.jra
-cargo run --release -p jraemu -- path/to/apple/abook --scale 2 --screen 240x320
-```
-
-The guest framebuffer is scaled by `--scale` (integer, default 1) and updated
-at 30 fps. Press **Escape** or close the window to exit. `--screen WIDTHxHEIGHT`
-overrides the detected panel size (default 240×320).
-
-The window maps the host keyboard and a connected physical gamepad onto the
-guest keypad. Arrow keys move, Enter confirms, X/Z are the left/right soft
-keys, S is `*`, A is `#`, and the number row drives 0-9; Q, W and Right Shift
-are unused. Rebind any guest key with `--remap GUEST_KEY:KEY` (for example
-`--remap enter:space`); see
-[Standalone Emulator](docs/Standalone-Emulator.md#controls) for the complete
-keyboard, RetroPad and virtual-keypad layout, including the L3 number layer.
-Clicking or dragging the game screen sends guest pen events to titles that
-handle pen input; keypad-only titles ignore it. Pass `--virtual-keypad` to
-draw a clickable 19-key phone keypad around the game screen (a dock below in
-portrait, side rails in landscape); the same keypad is available in RetroArch
-through the `Virtual Keypad` core option, following the host display
-orientation reported by the frontend.
-
-### Package Inspection and Headless Runs
-
-```bash
-cargo run --release -p jraemu -- path/to/app.jra --info
-cargo run --release -p jraemu -- path/to/app.jra --headless --frames 60 --screenshot shot.png
-```
-
-The dedicated harness runs a fixed schedule and writes the presented frame:
-
-```bash
-cargo run --release -p jraemu-tools --bin jra_headless -- \
-  path/to/apple/ddz_240320 --frames 120 --instruction-limit 5000000 \
-  --press 40:lsk -S ddz.png
-```
-
-`--press` takes `FRAME:KEY` pairs (released on the following frame). Keys are
-`up`, `down`, `left`, `right`, `ok` (or `enter`), `lsk`, `rsk`, `0`-`9`,
-`star` and `pound`. Screenshots require the guest to have presented at least
-one frame. Unsupported instructions, service calls and exhausted budgets stop
-execution with a descriptive error.
-
-### RetroArch
-
-Build the libretro core and place `jraemu_libretro.<ext>` in RetroArch's
-`cores/` directory with `jraemu_libretro.info` in `info/` (see [RetroArch
-Core](docs/RetroArch-Core.md)). The install path is read from
-`RETRO_ARCH_HOME`; it is never hardcoded.
-
-> The libretro core boots the native runtime, presents guest frames and
-> forwards RetroPad, analog stick and keyboard input. See [RetroArch
-> Core](docs/RetroArch-Core.md) for the controls and current limits.
-
-### Browser (EmulatorJS)
-
-`site/` hosts the bilingual project site and `site/play.html` browser player
-(see [EmulatorJS Core](docs/EmulatorJS-Core.md)). The player expects an
-EmulatorJS runtime under `site/data/`, which the Pages workflow fetches
-together with the nightly `jraemu-emulatorjs.zip` bundle. Browser playback
-remains experimental: the core now boots the runtime and forwards RetroPad and
-keyboard input, but the wasm bundle has not been verified in a browser.
-
-## Building
-
-Requires [Rust](https://www.rust-lang.org/tools/install) (stable, edition 2021).
-`cargo build --workspace` builds every crate; a bare `cargo build` builds only
-the libretro core because `default-members` points at it. On Linux the
-standalone frontend needs the usual X11/ALSA development packages
-(`libasound2-dev libx11-dev libxkbcommon-dev libudev-dev`).
-
-```bash
-cargo build --workspace
 cargo build --release -p jraemu --bin jraemu
-cargo build --release -p jraemu-libretro
-cargo build -p jraemu-libretro --release --target wasm32-unknown-emscripten --profile wasm-release
+target/release/jraemu path/to/app.jra
 ```
 
-The EmulatorJS staticlib needs a nightly toolchain and `-Zbuild-std`:
-
-```bash
-cargo +nightly build -p jraemu-libretro --target wasm32-unknown-emscripten \
-  --profile wasm-release -Zbuild-std=std,panic_abort
-bash scripts/build-emulatorjs-core.sh
-```
-
-## Architecture
-
-```text
-crates/
-├── jraemu-core/         # Platform-independent emulator engine (library)
-│   ├── src/format/      # .jra ZIP, .aif TLV, .sig, apple_data, EDA, FA, AEDL, font
-│   ├── src/machine/     # ARM/Thumb CPU, memory, heap, loader, input, display, VFS
-│   │   └── runtime/     # Service tables, graphics, media, IThread, stdlib
-│   ├── src/emulator.rs  # JraMachine: headless-drivable machine
-│   └── src/save_state.rs
-├── jraemu/              # Standalone desktop frontend (minifb)
-├── jraemu-tools/        # jra_info, jra_extract, jra_headless
-└── jraemu-libretro/     # Libretro cdylib/staticlib (→ jraemu_libretro.{dll,so,dylib})
-```
-
-The core is platform-independent and headlessly drivable: no window, audio
-device, or RetroArch dependency. All host-specific behavior lives in the
-frontend crates. See [Architecture](docs/architecture.md) for the memory map,
-boot protocol and runtime services.
-
-## Game Compatibility
-
-Compatibility is verified by deterministic headless runs: boot, advance a fixed
-number of frames with scripted keys, and capture the presented framebuffer.
-Full commands and criteria are in [Game Compatibility](docs/Game-Compatibility.md).
-
-| Application | Status | Verified result |
-|---|---|---|
-| `abook` | Partial | 240×320 bookshelf menu renders reproducibly after boot; navigation unverified |
-| `ddz_240320` | Partial | Reaches the illustrated 斗地主 menu with scripted soft-key input |
-| `zwjs_240320` | Partial | Main menu with `ok`, then an in-level gameplay screen renders |
-| `fish_240320` | Partial | Menu renders; selecting 开始游戏 enters a module-update dialog (network unavailable) |
-| `race_240320` | Partial | Renders the credit prompt and title screen after scripted input; deeper menu navigation hits an unimplemented service |
-| `bsfb_240320` | Boot | Renders the 是否打开音乐? prompt |
-| `cs_240320` | Boot | Renders the 打开音乐? prompt |
-| `umbookdown` | Blocked | Boots but presents no frame; requests `IShell_StartApplet` for a second applet |
-
-Verified framebuffer captures live under [docs/images/](docs/images). Format
-tests parse 63 manifests/entries and decode 62 `app.eda` modules; those counts
-measure loading only.
+- **Desktop**: [Standalone Emulator](docs/Standalone-Emulator.md) — controls, options, package inspection and headless runs
+- **RetroArch**: [RetroArch Core](docs/RetroArch-Core.md) — installation, controls, core options and status
+- **Browser**: [EmulatorJS Core](docs/EmulatorJS-Core.md) — browser player and bundle
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [JRA File Formats](docs/Jra-File-Formats.md)
-- [Game Compatibility](docs/Game-Compatibility.md)
-- [Standalone Emulator](docs/Standalone-Emulator.md)
-- [RetroArch Core](docs/RetroArch-Core.md)
-- [Android Libretro Core](docs/Android-Libretro-Core.md)
-- [iOS Libretro Core](docs/iOS-Libretro-Core.md)
-- [Switch Libretro Core](docs/Switch-Libretro-Core.md)
-- [EmulatorJS Core](docs/EmulatorJS-Core.md)
-- [Release Process](docs/Release-Process.md)
-- [Contributing](docs/CONTRIBUTING.md)
-
-## Testing
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --release
-```
-
-The emulator does not ship game packages. Supply your own legally obtained
-`.jra` files.
-
-## Contributing
-
-Code style, layering rules and format work discipline are documented in
-[Contributing](docs/CONTRIBUTING.md). Bug reports should include a reproducible
-headless command and, when possible, the captured frame.
+- [Architecture](docs/architecture.md) — crate layout, memory map, boot protocol and runtime services
+- [JRA File Formats](docs/Jra-File-Formats.md) — package, manifest, entry cipher and platform dispatch
+- [Game Compatibility](docs/Game-Compatibility.md) — current status, format coverage and reproducible captures
+- [Standalone Emulator](docs/Standalone-Emulator.md) and [RetroArch Core](docs/RetroArch-Core.md)
+- [Android](docs/Android-Libretro-Core.md) / [iOS](docs/iOS-Libretro-Core.md) / [Switch](docs/Switch-Libretro-Core.md) / [PS Vita](docs/PSV-Libretro-Core.md) / [EmulatorJS](docs/EmulatorJS-Core.md) cores
+- [Release Process](docs/Release-Process.md) and [Contributing](docs/CONTRIBUTING.md) — workflow, house rules and tests
 
 ## License
 
