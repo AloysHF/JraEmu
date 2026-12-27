@@ -1,4 +1,4 @@
-# JraEmu — A Rust emulator for the MTK apple/JRA application platform
+# JraEmu — 悠米 / 摩畅 JRA 平台模拟器（A Rust emulator for the MTK apple/JRA application platform）
 
 <p align="center">
   <img src="res/logo-banner.png" alt="JraEmu" width="600">
@@ -16,7 +16,7 @@
   <a href="https://qm.qq.com/q/LAO7DKAWUC"><img src="https://img.shields.io/badge/QQ%E7%BE%A4-Join%20Us-12B7F5?logo=tencent-qq&logoColor=white" alt="QQ Group"></a>
 </p>
 
-JraEmu is a Rust emulator for the **apple/JRA application platform** shipped on
+JraEmu is a Rust emulator for the **Youmi (悠米) / Mochang (摩畅) apple/JRA application platform** shipped on
 MediaTek (MTK) feature phones around 2010–2012. Applications are distributed as
 `.jra` ZIP packages and install into a `c:\apple\` directory on the handset.
 Each package carries an `.aif` TLV manifest, `.sig` signature metadata, an
