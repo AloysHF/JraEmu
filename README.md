@@ -212,20 +212,21 @@ boot protocol and runtime services.
 
 ## Game Compatibility
 
-Compatibility is verified by deterministic headless runs: boot, advance a fixed
-number of frames with scripted keys, and capture the presented framebuffer.
-Full commands and criteria are in [Game Compatibility](docs/Game-Compatibility.md).
+The [compatibility table](docs/Game-Compatibility.md) covers 63 installed
+applications and 41 corresponding `.jra` archives. Headless runs captured
+nonblank frames for 27 installations and 22 archives. The table includes
+input schedules, screenshots and diagnostics for every failed capture.
 
 | Application | Status | Verified result |
 |---|---|---|
-| `abook` | Partial | 240×320 bookshelf menu renders reproducibly after boot; navigation unverified |
-| `ddz_240320` | Partial | Reaches the illustrated 斗地主 menu with scripted soft-key input |
-| `zwjs_240320` | Partial | Main menu with `ok`, then an in-level gameplay screen renders |
-| `fish_240320` | Partial | Menu renders; selecting 开始游戏 enters a module-update dialog (network unavailable) |
-| `race_240320` | Partial | Renders the credit prompt and title screen after scripted input; deeper menu navigation hits an unimplemented service |
-| `bsfb_240320` | Boot | Renders the 是否打开音乐? prompt |
-| `cs_240320` | Boot | Renders the 打开音乐? prompt |
-| `umbookdown` | Blocked | Boots but presents no frame; requests `IShell_StartApplet` for a second applet |
+| `zwjs_240320` | In-game | Moves the cursor and plants a sunflower on the second tile |
+| `race_240320` | In-game | Starts a race and opens the pause menu |
+| `abook` | Menu | Right selects 网络新闻 in the bookshelf menu |
+| `ddz_240320` | Menu | Left soft key opens the illustrated 斗地主 menu |
+| `fish_240320` | Dialog | 开始游戏 opens a module update that needs network access |
+| `bsfb_240320` | Menu | Left soft key advances past the music prompt to 宝石风暴 |
+| `cs_240320` | Menu | Start reaches an unsupported service after the main menu |
+| `umbookdown` | No capture | Requests a second applet and presents no frame |
 
 Verified framebuffer captures live under [docs/images/](docs/images). Format
 tests parse 63 manifests/entries and decode 62 `app.eda` modules; those counts

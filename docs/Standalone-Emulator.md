@@ -176,12 +176,19 @@ cargo run --release -p jraemu-tools --bin jra_headless -- \
 
 ## Batch captures
 
-To capture a whole corpus, run `scripts/batch-screenshots.ps1
--GameDirectory <dir>`; it builds `jra_headless` when `-Binary` is omitted.
-Captures go to `tmp/work/batch-screenshots` by default. Set `-OutputDirectory`
-to choose another directory and `-ReportPath` to write a JSON report with the
-capture, input schedule, pixel counts, halt reason and upload timestamp. Use
-`-Press` to supply a default key schedule for titles without a recipe.
+Run `./scripts/batch-screenshots.ps1 -GameDirectory <dir>` to capture a
+directory tree. The script builds `jra_headless` when `-Binary` is omitted.
+Installed captures go to `tmp/work/batch-screenshots` by default, with
+archive captures under `packages/`. Use `-OutputDirectory` to change the root.
+
+The script selects a recipe by installation directory or archive filename.
+For an unrecognized archive name, it also checks for a single `.aif` member
+and tries its filename. Use `-Frames` and `-Press` for inputs without a
+recipe, or add `-NoRecipes` to apply those defaults to every input.
+`-ReportPath` writes JSON with the archive SHA-256, schedule, exit code,
+display updates, diagnostic and screenshot path when available. The script
+finishes the batch before returning 1 for any failed capture.
+See [Game Compatibility](Game-Compatibility.md) for examples.
 
 ## Logging
 

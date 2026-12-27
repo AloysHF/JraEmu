@@ -32,8 +32,8 @@
       dzh: "选择“开始游戏”后弹出模块更新提示；需要尚未实现的联网服务。",
       den: "Choosing Start Game opens a module-update dialog that needs the unimplemented network service." },
     { zh: "极品飞车：Speed Addict", en: "Speed Addict Underground", img: "images/race_240320.png", status: "title",
-      dzh: "脚本按键后进入标题画面；更深的菜单导航会触发未实现的服务调用。",
-      den: "Reaches the title screen after a scripted key; deeper menu navigation hits an unimplemented service." }
+      dzh: "第 100 帧按右软键后显示标题画面。继续按确认键可进入比赛，左软键可暂停。",
+      den: "Right soft key at frame 100 reaches the title. Further OK presses start a race and the left soft key pauses it." }
   ];
 
   var SYSTEM = [
