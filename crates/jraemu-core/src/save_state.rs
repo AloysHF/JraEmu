@@ -24,7 +24,7 @@ pub struct Snapshot {
 /// Serializes a snapshot to a checksummed byte envelope.
 pub fn save(snapshot: &Snapshot) -> Result<Vec<u8>, String> {
     let plain = bincode::serialize(snapshot).map_err(|e| e.to_string())?;
-    let compressed = lz4_flex::compress_prepend_size(&plain);
+    let compressed = lz4_flex::block::compress_prepend_size(&plain);
     let mut hasher = Hasher::new();
     hasher.update(&compressed);
     let crc = hasher.finalize();
@@ -62,7 +62,7 @@ pub fn load(data: &[u8]) -> Result<Snapshot, String> {
     if hasher.finalize() != crc {
         return Err("save-state checksum mismatch".into());
     }
-    let plain = lz4_flex::decompress_size_prepended(compressed)
+    let plain = lz4_flex::block::decompress_size_prepended(compressed)
         .map_err(|e| format!("decompression failed: {e}"))?;
     bincode::deserialize(&plain).map_err(|e| e.to_string())
 }
