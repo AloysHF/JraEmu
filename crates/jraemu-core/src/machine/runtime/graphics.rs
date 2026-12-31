@@ -41,6 +41,9 @@ impl Runtime {
                         let count = m.word(p + 4)?.wrapping_sub(1);
                         m.put(p + 4, count)?;
                         if count == 0 && p != DISPLAY && p != SHELL {
+                            if let Some(pixels) = self.bitmap_buffers.remove(&p) {
+                                self.heap.release(m, pixels, true)?;
+                            }
                             self.alpha.remove(&p);
                             self.heap.release(m, p, true)?;
                         }
@@ -69,25 +72,24 @@ impl Runtime {
                 | 0x7c
                 | 0x94..=0xac,
             ) => Ok(0),
-            (ISHELL, 0x4c) if c == 0 && d == 0x1001021 => {
+            (ISHELL, 0x4c) if c == 0 && matches!(d, 0 | 0x1001021) => {
                 let name = cstring(m, b)?.to_ascii_lowercase();
                 log::debug!("bitmap {name:?}");
-                if !fs.exists(&name) {
+                if !self.scratch.exists(&name) && !fs.exists(&name) {
                     return Ok(0);
                 }
-                let data = fs.bytes(&name)?;
-                let mut reader = image::ImageReader::with_format(
-                    std::io::Cursor::new(data),
-                    image::ImageFormat::Png,
-                );
-                let mut limits = image::Limits::default();
-                limits.max_image_width = Some(2048);
-                limits.max_image_height = Some(2048);
-                reader.limits(limits);
-                let image = reader
-                    .decode()
-                    .map_err(|err| JraError::Decode(err.to_string()))?
-                    .into_rgba8();
+                let data = self.scratch.bytes_or(&name, fs)?;
+                if d == 0 {
+                    if !data.starts_with(&0x10011u32.to_le_bytes()) {
+                        return Ok(0);
+                    }
+                    return Err(unknown());
+                }
+                let Ok(image) = decode_bitmap(data) else {
+                    log::debug!("invalid PNG resource {name:?}");
+                    return Ok(0);
+                };
+                let image = image.into_rgba8();
                 let (w, h) = image.dimensions();
                 let ptr = self.heap.alloc(m, 0x100 + 2 * w * h, true)?;
                 if ptr == 0 {
@@ -176,7 +178,12 @@ impl Runtime {
                 let sy = m.word(sp.wrapping_add(12))?;
                 let rop = m.word(sp.wrapping_add(16))?;
                 log::debug!("blit {src:x} ({sx},{sy}) {d}x{h} -> {b},{c} rop={rop}");
-                if rop != 2 {
+                let flags = rop as u8;
+                let rotation = flags & 0xe0;
+                if (rop > 255 && rop != flags as i8 as u32)
+                    || flags & 15 != 2
+                    || rotation.count_ones() > 1
+                {
                     return Err(unknown());
                 }
                 let wsrc = m.half(src.wrapping_add(0x14))? as i64;
@@ -186,11 +193,24 @@ impl Runtime {
                 let [x0, y0, x1, y1] = clip(m, screen)?;
                 let x = b as i32 as i64;
                 let y = c as i32 as i64;
-                let dx = sx as i32 as i64 - x;
-                let dy = sy as i32 as i64 - y;
-                for row in y.max(y0).max(-dy)..y1.min(y + h as i32 as i64).min(hsrc - dy) {
-                    for col in x.max(x0).max(-dx)..x1.min(x + d as i32 as i64).min(wsrc - dx) {
-                        let offset = ((row + dy) * wsrc + col + dx) as usize;
+                let (w, h) = (d as i32 as i64, h as i32 as i64);
+                let (dw, dh) = if rotation & 0xa0 != 0 { (h, w) } else { (w, h) };
+                for row in y.max(y0)..y1.min(y + dh) {
+                    for col in x.max(x0)..x1.min(x + dw) {
+                        // Undo the rotation before undoing the source mirror.
+                        let (u, v) = (col - x, row - y);
+                        let (u, v) = match rotation {
+                            0x20 => (v, h - 1 - u),
+                            0x40 => (w - 1 - u, h - 1 - v),
+                            0x80 => (w - 1 - v, u),
+                            _ => (u, v),
+                        };
+                        let mx = sx as i32 as i64 + if flags & 0x10 != 0 { w - 1 - u } else { u };
+                        let my = sy as i32 as i64 + v;
+                        if !(0..wsrc).contains(&mx) || !(0..hsrc).contains(&my) {
+                            continue;
+                        }
+                        let offset = (my * wsrc + mx) as usize;
                         if alpha.and_then(|a| a.get(offset)) == Some(&0) {
                             continue;
                         }
@@ -223,8 +243,7 @@ impl Runtime {
                     .wrapping_add(if slot == 4 { u32::MAX } else { 1 });
                 m.put(refs, n)?;
                 if n == 0 && obj != BITMAP {
-                    let pixels = m.word(obj.wrapping_add(0x20))?;
-                    if pixels != 0 {
+                    if let Some(pixels) = self.bitmap_buffers.remove(&obj) {
                         self.heap.release(m, pixels, true)?;
                     }
                     self.alpha.remove(&obj);
@@ -238,6 +257,30 @@ impl Runtime {
                     (IDISPLAY, 0x3c) => Ok(BITMAP),
                     _ => Ok(n),
                 }
+            }
+            (IBITMAP, 0x08) => {
+                if b != 0x01001045 || c == 0 {
+                    return Ok(1);
+                }
+                let refs = a.wrapping_add(4);
+                m.put(refs, m.word(refs)?.wrapping_add(1))?;
+                m.put(c, a)?;
+                Ok(0)
+            }
+            (IBITMAP, 0x34) => {
+                if b == 0 || !(1..=2048).contains(&c) || !(1..=2048).contains(&d) {
+                    return Ok(1);
+                }
+                let bytes = 2 * c * d;
+                let obj = self.heap.alloc(m, 0x100 + bytes, true)?;
+                if obj == 0 {
+                    return Ok(2);
+                }
+                bitmap(m, obj, obj + 0x100, c, d)?;
+                m.put(obj + 0x28, bytes)?;
+                m.put(obj + 0x50, c | (d << 16))?;
+                m.put(b, obj)?;
+                Ok(0)
             }
             (IBITMAP, 0x30) => {
                 m.put(b, m.half(a.wrapping_add(0x14))? as u32)?;
@@ -261,17 +304,15 @@ impl Runtime {
                 Ok(0)
             }
             (IBITMAP, 0x44) => {
-                let data = m.read(b, c as usize)?.to_vec();
-                let image = image::load_from_memory(&data)
-                    .map_err(|err| JraError::Decode(err.to_string()))?
-                    .into_rgba8();
+                let data = m.read(b, c as usize)?;
+                let Ok(image) = decode_bitmap(data) else {
+                    log::debug!("unsupported bitmap at {b:#x}, size {c}");
+                    return Ok(0x14);
+                };
+                let image = image.into_rgba8();
                 let (w, h) = image.dimensions();
                 if w == 0 || h == 0 || w > 2048 || h > 2048 {
                     return Ok(0x14);
-                }
-                let old = m.word(a.wrapping_add(0x20))?;
-                if old != 0 {
-                    self.heap.release(m, old, true)?;
                 }
                 let pixels = self.heap.alloc(m, 2 * w * h, true)?;
                 if pixels == 0 {
@@ -286,7 +327,10 @@ impl Runtime {
                     rgb.copy_from_slice(&color.to_le_bytes());
                 }
                 m.put(a.wrapping_add(8), pixels)?;
-                m.put(a.wrapping_add(0x20), pixels)?;
+                // The guest uses byte 0x21 for the transparency flag.
+                if let Some(old) = self.bitmap_buffers.insert(a, pixels) {
+                    self.heap.release(m, old, true)?;
+                }
                 m.write(a.wrapping_add(0x14), 2)?
                     .copy_from_slice(&(w as u16).to_le_bytes());
                 m.write(a.wrapping_add(0x16), 2)?
@@ -321,14 +365,41 @@ impl Runtime {
             (IDISPLAY, 0x10) => {
                 let sp = call.sp;
                 let mut x = m.word(sp)? as i32 as i64;
-                let y = m.word(sp.wrapping_add(4))? as i32 as i64;
-                let rect = m.word(sp.wrapping_add(8))?;
+                let mut y = m.word(sp.wrapping_add(4))? as i32 as i64;
+                let area = m.word(sp.wrapping_add(8))?;
                 let flags = m.word(sp.wrapping_add(12))?;
-                log::debug!("text {x},{y} rect={rect:x} flags={flags:x}");
-                if !matches!(rect, 0 | u32::MAX) || flags & !0x8000 != 0 {
+                log::debug!("text {x},{y} rect={area:x} flags={flags:x}");
+                if flags & !0x8770 != 0 {
                     return Err(unknown());
                 }
-                let [x0, y0, x1, y1] = clip(m, screen)?;
+                let [mut x0, mut y0, mut x1, mut y1] = clip(m, screen)?;
+                if !matches!(area, 0 | u32::MAX) {
+                    let [left, top, right, bottom] = rect(m, area, screen)?;
+                    x0 = x0.max(left);
+                    y0 = y0.max(top);
+                    x1 = x1.min(right);
+                    y1 = y1.min(bottom);
+                    let mut width = 0;
+                    for i in 0..d.min(50) {
+                        let ch = m.half(c.wrapping_add(i * 2))?;
+                        if ch == 0 {
+                            break;
+                        }
+                        width += glyph(ch).get_width() as i64;
+                    }
+                    x = match flags & 0x70 {
+                        0x10 => left,
+                        0x20 => left + (right - left - width) / 2,
+                        0x40 => right - width,
+                        _ => x,
+                    };
+                    y = match flags & 0x700 {
+                        0x100 => top,
+                        0x200 => top + (bottom - top - 16) / 2,
+                        0x400 => bottom - 16,
+                        _ => y,
+                    };
+                }
                 let color = rgb565(m.word(BITMAP + 0x59)?);
                 for i in 0..d.min(50) {
                     let ch = m.half(c.wrapping_add(i * 2))?;
@@ -386,9 +457,19 @@ impl Runtime {
                 Ok(16)
             }
             (IDISPLAY, 0x24) => Ok(0), // Backlight has no host side effects.
+            (IDISPLAY, 0x70) => Ok(0), // Unrotated screen.
             _ => Err(unknown()),
         }
     }
+}
+
+fn decode_bitmap(data: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    reader.limits(limits);
+    reader.decode()
 }
 
 fn glyph(ch: u16) -> &'static unifont::Glyph {

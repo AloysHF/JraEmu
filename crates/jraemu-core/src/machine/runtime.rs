@@ -2,10 +2,11 @@
 //! this guest map. Only table offsets and object layouts belong to the ABI.
 use super::{cpu::Cpu, heap::Heap, memory::Memory, InputState, JraKey, MemoryVfs, Screen};
 use crate::{JraError, JraMachine, Result};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const HELPER: u32 = 0x10000;
 const SHELL: u32 = 0x11000;
+const APP_INFO: u32 = SHELL + 0x200;
 const FILE: u32 = 0x12000;
 const MANAGER: u32 = 0x13000;
 const EXT: u32 = 0x14000;
@@ -30,6 +31,7 @@ const RESUME_SENTINEL: u32 = 0x00f2_f2f2;
 
 mod graphics;
 mod media;
+mod network;
 mod stdlib;
 mod thread;
 
@@ -38,6 +40,7 @@ const IFILE: u32 = FILE + 0x100;
 const IFILEMGR: u32 = IFILE + 0x34;
 const IDISPLAY: u32 = DISPLAY + 0x100;
 const INETMGR: u32 = NET + 0x100;
+const ISOCKET: u32 = NET + 0x200;
 const IBITMAP: u32 = BITMAP + 0x100;
 const ITAPI: u32 = TAPI + 0x100;
 const IGRAPHICS_VT: u32 = IGRAPHICS + 0x100;
@@ -53,6 +56,7 @@ const TABLES: &[(u32, u32)] = &[
     (IFILEMGR, 0x50),
     (IDISPLAY, 0x8c),
     (INETMGR, 0x44),
+    (ISOCKET, 0x40),
     (IBITMAP, 0x50),
     (ITAPI, 0x2c),
     (IGRAPHICS_VT, 0xb0),
@@ -77,6 +81,12 @@ impl Call {
     }
 }
 
+pub(crate) struct Launch {
+    pub id: u32,
+    mode: u32,
+    argument: Option<Vec<u8>>,
+}
+
 pub(crate) struct Runtime {
     cpu: Cpu,
     mem: Memory,
@@ -86,11 +96,17 @@ pub(crate) struct Runtime {
     ticks: u64,
     timers: Vec<(u64, u32, u32)>,
     messages: VecDeque<(u32, u32, u32)>,
+    available: BTreeSet<u32>,
+    launch: Option<Launch>,
+    network_callbacks: VecDeque<network::Pending>,
     threads: Vec<u32>,
     thread_cpus: BTreeMap<u32, Cpu>,
     thread_yield: Option<u32>,
     thread_exit: Option<(u32, u32)>,
-    files: BTreeMap<u32, (String, usize)>,
+    files: BTreeMap<u32, (String, usize, bool)>,
+    scratch: MemoryVfs,
+    digests: BTreeMap<u32, md5::Context>,
+    bitmap_buffers: BTreeMap<u32, u32>,
     media_state: u32,
     rand_state: u32,
     app: u32,
@@ -105,6 +121,9 @@ impl Runtime {
         mem.map(0x10000, 0x20000, true, false)?;
         mem.map(0xf00000, 0x100000, true, false)?;
         let heap = Heap::new(&mut mem)?;
+        // Some guest string routines probe a null argument with a word load.
+        // Expose only a read-only NUL word, never executable code or a full page.
+        mem.map(0, 4, false, false)?;
         // Unsupported slots trap at their own address, including holes.
         for &(table, len) in TABLES {
             for slot in (table..table + len).step_by(4) {
@@ -128,11 +147,17 @@ impl Runtime {
             ticks: 0,
             timers: vec![],
             messages: VecDeque::new(),
+            available: BTreeSet::new(),
+            launch: None,
+            network_callbacks: VecDeque::new(),
             threads: vec![],
             thread_cpus: BTreeMap::new(),
             thread_yield: None,
             thread_exit: None,
             files: BTreeMap::new(),
+            scratch: MemoryVfs::new(),
+            digests: BTreeMap::new(),
+            bitmap_buffers: BTreeMap::new(),
             media_state: 1,
             rand_state: 0x1234_5678,
             app: 0,
@@ -142,7 +167,38 @@ impl Runtime {
         })
     }
 
-    pub fn boot(machine: &JraMachine, screen: &mut Screen, mut budget: u64) -> Result<Self> {
+    fn set_app_info(&mut self, id: u32, name: &str) -> Result<()> {
+        self.mem.put(SHELL + 8, id)?;
+        self.mem.put(APP_INFO + 4, id)?;
+        let directory = format!("c:\\apple\\{name}");
+        let mut ptr = APP_INFO + 0x30;
+        for (offset, text) in [
+            (8, directory.as_str()),
+            (12, name),
+            (16, directory.as_str()),
+        ] {
+            if text.len() > 1023 {
+                return Err(JraError::InvalidManifest(
+                    "application name too long".into(),
+                ));
+            }
+            self.mem.put(APP_INFO + offset, ptr)?;
+            self.mem
+                .write(ptr, text.len())?
+                .copy_from_slice(text.as_bytes());
+            ptr += text.len() as u32 + 1;
+        }
+        self.mem.put(APP_INFO + 0x20, 1)?;
+        Ok(())
+    }
+
+    pub fn boot(
+        machine: &JraMachine,
+        screen: &mut Screen,
+        mut budget: u64,
+        launch: Option<Launch>,
+        applets: impl Iterator<Item = u32>,
+    ) -> Result<Self> {
         let image = machine.prepare_entry(0x10009c, SHELL, HELPER, MODULE)?;
         let id = machine
             .aif
@@ -150,13 +206,28 @@ impl Runtime {
             .and_then(|a| a.app_id())
             .ok_or_else(|| JraError::InvalidManifest("missing application ID".into()))?;
         let mut rt = Self::new()?;
+        rt.available.extend(applets.filter(|&other| other != id));
         rt.mem.map(image.base, image.bytes.len(), true, true)?;
         rt.mem
             .write(image.base, image.bytes.len())?
             .copy_from_slice(&image.bytes);
         rt.mem.put(DISPLAY + 8, BITMAP)?;
-        rt.mem.put(SHELL + 8, id)?;
+        rt.set_app_info(id, &machine.name)?;
         rt.mem.put(EVENT + 4, id)?;
+        if let Some(request) = launch {
+            rt.mem.put(EVENT, request.mode)?;
+            if let Some(bytes) = request.argument {
+                let ptr = rt.heap.alloc(&mut rt.mem, bytes.len() as u32, true)?;
+                if ptr == 0 {
+                    return Err(JraError::Guest {
+                        stage: "startup argument allocation",
+                        code: 2,
+                    });
+                }
+                rt.mem.write(ptr, bytes.len())?.copy_from_slice(&bytes);
+                rt.mem.put(EVENT + 0x14, ptr)?;
+            }
+        }
         rt.mem.put(
             EVENT + 16,
             screen.resolution.width as u32 | ((screen.resolution.height as u32) << 16),
@@ -238,10 +309,18 @@ impl Runtime {
         screen: &mut Screen,
         input: &InputState,
         mut budget: u64,
-    ) -> Result<()> {
+    ) -> Result<Option<(Launch, u64)>> {
         self.ticks += 1;
         self.deliver_keys(input, fs, screen, &mut budget)?;
         self.deliver_pointer(input, fs, screen, &mut budget)?;
+        while self
+            .network_callbacks
+            .front()
+            .is_some_and(|cb| cb.due <= self.ticks)
+        {
+            let cb = self.network_callbacks.pop_front().unwrap();
+            self.call(cb.callback, &[cb.arg, u32::MAX], fs, screen, &mut budget)?;
+        }
         self.dispatch_messages(fs, screen, &mut budget)?;
         self.run_threads(fs, screen, &mut budget)?;
         let now = self.ticks * 1000 / 30;
@@ -255,7 +334,8 @@ impl Runtime {
             self.dispatch_messages(fs, screen, &mut budget)?;
             self.run_threads(fs, screen, &mut budget)?;
         }
-        Ok(())
+        // Hand off at the frame boundary, after the caller has unwound.
+        Ok(self.launch.take().map(|request| (request, budget)))
     }
 
     fn dispatch_messages(
@@ -510,7 +590,9 @@ impl Runtime {
                 } else {
                     (c, d)
                 };
-                let time = self.ticks * 1000 / 30 + b as u64;
+                // A zero-delay timer yields to the next event loop iteration.
+                let time = self.ticks * 1000 / 30 + u64::from(b.max(1));
+                self.timers.retain(|t| t.1 != callback || t.2 != arg);
                 let i = self.timers.partition_point(|t| t.0 <= time);
                 self.timers.insert(i, (time, callback, arg));
                 Ok(0)
@@ -524,27 +606,9 @@ impl Runtime {
                 self.timers.retain(|t| t.1 != callback || t.2 != arg);
                 Ok(0)
             }
-            (INETMGR, 0x00) | (INETMGR, 0x04) | (IFILEMGR, 0x00) => {
-                let n = m
-                    .word(NET + 4)?
-                    .wrapping_add(if slot == 0 { 1 } else { u32::MAX });
-                m.put(NET + 4, n)?;
-                Ok(n)
-            }
-            (INETMGR, 0x14) => Ok(0), // OpenSocket unavailable.
-            (INETMGR, 0x40) => {
-                m.put(NET + 8, b)?;
-                Ok(0)
-            }
-            (INETMGR, 0x30) => Ok(10), // APPLE_GetDataCountSize.
-            (INETMGR, 0x38) => {
-                if b >= 10 || c == 0 {
-                    return Ok(1);
-                }
-                m.write(c, 0x84)?.fill(0);
-                m.write(c + 0x82, 1)?[0] = b as u8;
-                Ok(0)
-            }
+            (INETMGR | ISOCKET, _) => self.network(interface, slot, call),
+            (IFILEMGR, 0x00) => Ok(1),
+            (ISHELL, 0x84) => Ok(0x14), // RegisterHandler is unsupported.
             (ISHELL, 0x88) => {
                 log::debug!("register notify cls={c:#x} mask={d:#x} pfn={b:#x}");
                 Ok(0)
@@ -560,8 +624,33 @@ impl Runtime {
                 Ok(1)
             }
             (ISHELL, 0x14) => {
-                log::debug!("start applet {b:#x} {c:#x} {d:#x} unavailable");
-                Ok(1)
+                if b == 0 || self.launch.is_some() {
+                    return Ok(1);
+                }
+                if !self.available.contains(&b) {
+                    log::debug!("applet {b:#x} is not registered");
+                    return Ok(0x101);
+                }
+                let mode = match c {
+                    0x10 => 1,
+                    0x20 => 2,
+                    _ => 0,
+                };
+                // The caller can reuse its buffer as soon as StartApplet returns.
+                let argument = if d == 0 {
+                    None
+                } else {
+                    let mut bytes = string_bytes(m, d)?;
+                    bytes.push(0);
+                    Some(bytes)
+                };
+                log::debug!("queued applet {b:#x} mode {mode}");
+                self.launch = Some(Launch {
+                    id: b,
+                    mode,
+                    argument,
+                });
+                Ok(0)
             }
             (ISHELL, 0x18) => Ok(0),
             (ISHELL, 0x1c) => Ok(0),
@@ -588,22 +677,54 @@ impl Runtime {
                 log::debug!("device query {b:#x} unavailable");
                 Ok(1)
             }
-            (IFILEMGR, 0x1c) => Ok(u32::from(!fs.exists(&cstring(m, b)?.to_ascii_lowercase()))),
+            (ISHELL, 0xb8 | 0xbc) => {
+                if slot == 0xb8 && b != m.word(SHELL + 8)? {
+                    return Ok(1);
+                }
+                if slot == 0xb8 {
+                    m.move_bytes(c, APP_INFO, 0x30)?;
+                } else {
+                    m.move_bytes(b, APP_INFO, 0x20)?;
+                }
+                Ok(0)
+            }
+            (IFILEMGR, 0x20) => {
+                if b != 0 {
+                    m.put(b, MemoryVfs::SCRATCH_LIMIT as u32)?;
+                }
+                Ok(self.scratch.free_space() as u32)
+            }
+            (IFILEMGR, 0x28) => {
+                log::debug!("enumeration unavailable for {:?}", cstring(m, b)?);
+                Ok(1)
+            }
+            (IFILEMGR, 0x2c) => Ok(0),
+            (IFILEMGR, 0x24) => m.word(MANAGER + 8),
+            (IFILEMGR, 0x1c) => {
+                let path = cstring(m, b)?.to_ascii_lowercase();
+                Ok(u32::from(!self.scratch.exists(&path) && !fs.exists(&path)))
+            }
             (IFILEMGR, 0x4c) => Ok(b'C' as u32), // Root removable drive letter.
-            (IFILEMGR, 0x10) | (IFILEMGR, 0x14) | (IFILEMGR, 0x18) => Ok(1), // Read-only volume.
+            (IFILEMGR, 0x10) | (IFILEMGR, 0x14) | (IFILEMGR, 0x18) => Ok(1), // Directory changes and deletion unavailable.
             (IFILEMGR, 0x04) => Ok(0),
             (IFILEMGR, 0x08) | (IFILEMGR, 0x0c) => {
                 let path = cstring(m, b)?.to_ascii_lowercase();
                 log::debug!("file {path:?} mode/out={c:x}");
-                if !fs.exists(&path) {
-                    return Ok(if slot == 0x0c { 1 } else { 0 });
-                }
-                if slot == 0x0c {
-                    m.put(c.wrapping_add(8), fs.bytes(&path)?.len() as u32)?;
+                // Create temporary files only in existing guest directories.
+                let create = slot == 8 && matches!(c, 4 | 6);
+                if slot == 8 && c != 1 && (!create || !fs.can_create(&path)) {
+                    m.put(MANAGER + 8, 0x101)?;
                     return Ok(0);
                 }
-                if c != 1 {
-                    return Ok(0); // Open for writing is unavailable.
+                if !create && !self.scratch.exists(&path) && !fs.exists(&path) {
+                    m.put(MANAGER + 8, 0x102)?;
+                    return Ok(if slot == 0x0c { 1 } else { 0 });
+                }
+                m.put(MANAGER + 8, 0)?;
+                if slot == 0x0c {
+                    let data = self.scratch.bytes_or(&path, fs)?;
+                    m.put(c.wrapping_add(8), data.len() as u32)?;
+                    return Ok(0);
                 }
                 let Some(handle) = (0x20000..0x30000)
                     .step_by(8)
@@ -613,7 +734,14 @@ impl Runtime {
                 };
                 m.put(handle, IFILE)?;
                 m.put(handle + 4, 1)?;
-                self.files.insert(handle, (path, 0));
+                if create
+                    && ((!self.scratch.exists(&path) && self.scratch.len() >= 512)
+                        || self.scratch.write(&path, vec![]).is_err())
+                {
+                    m.put(MANAGER + 8, 0x100)?;
+                    return Ok(0);
+                }
+                self.files.insert(handle, (path, 0, create));
                 Ok(handle)
             }
             (IFILE, 0x00) => {
@@ -630,8 +758,8 @@ impl Runtime {
                 Ok(1)
             }
             (IFILE, 0x0c) => {
-                let (path, pos) = self.files.get_mut(&a).ok_or_else(unknown)?;
-                let bytes = fs.bytes(path)?;
+                let (path, pos, _) = self.files.get_mut(&a).ok_or_else(unknown)?;
+                let bytes = self.scratch.bytes_or(path, fs)?;
                 let n = (c as usize).min(bytes.len().saturating_sub(*pos));
                 if n > 0 {
                     m.write(b, n)?.copy_from_slice(&bytes[*pos..*pos + n]);
@@ -639,20 +767,31 @@ impl Runtime {
                 }
                 Ok(n as u32)
             }
-            (IFILE, 0x14) => Ok(0),
+            (IFILE, 0x14) => {
+                let (path, pos, writable) = self.files.get_mut(&a).ok_or_else(unknown)?;
+                if !*writable || c == 0 || c as usize > MemoryVfs::SCRATCH_LIMIT {
+                    return Ok(0);
+                }
+                if !self.scratch.write_at(path, *pos, m.read(b, c as usize)?)? {
+                    m.put(MANAGER + 8, 0x100)?;
+                    return Ok(0);
+                }
+                *pos += c as usize;
+                Ok(c)
+            }
             (IFILE, 0x18) => {
                 if a == 0 || b == 0 {
                     return Ok(1);
                 }
-                let (path, _) = self.files.get(&a).ok_or_else(unknown)?;
-                let size = fs.bytes(path)?.len() as u32;
+                let (path, _, _) = self.files.get(&a).ok_or_else(unknown)?;
+                let size = self.scratch.bytes_or(path, fs)?.len() as u32;
                 m.write(b, 0x4c)?.fill(0);
                 m.put(b.wrapping_add(8), size)?;
                 Ok(0)
             }
             (IFILE, 0x1c) => {
-                let (path, pos) = self.files.get_mut(&a).ok_or_else(unknown)?;
-                let len = fs.bytes(path)?.len() as i64;
+                let (path, pos, _) = self.files.get_mut(&a).ok_or_else(unknown)?;
+                let len = self.scratch.bytes_or(path, fs)?.len() as i64;
                 let offset = c as i32 as i64;
                 let target = match b {
                     0 => offset,
@@ -668,8 +807,8 @@ impl Runtime {
             }
             (IFILE, 0x20) => Ok(1),
             (IFILE, 0x30) => {
-                let (path, _) = self.files.get(&a).ok_or_else(unknown)?;
-                Ok(fs.bytes(path)?.len() as u32)
+                let (path, _, _) = self.files.get(&a).ok_or_else(unknown)?;
+                Ok(self.scratch.bytes_or(path, fs)?.len() as u32)
             }
             _ => Err(unknown()),
         }
@@ -677,12 +816,16 @@ impl Runtime {
 }
 
 fn cstring(m: &Memory, p: u32) -> Result<String> {
+    String::from_utf8(string_bytes(m, p)?)
+        .map_err(|_| JraError::Decode("guest string encoding".into()))
+}
+
+fn string_bytes(m: &Memory, p: u32) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     for i in 0..4096 {
         let x = m.byte(p.wrapping_add(i))?;
         if x == 0 {
-            return String::from_utf8(bytes)
-                .map_err(|_| JraError::Decode("guest string encoding".into()));
+            return Ok(bytes);
         }
         bytes.push(x);
     }
@@ -880,5 +1023,288 @@ mod tests {
         );
         assert_eq!(rt.mem.word(MODULE).unwrap(), BITMAP);
         assert_eq!(rt.mem.word(BITMAP + 4).unwrap(), 2);
+    }
+
+    #[test]
+    fn start_applet_requires_registration_and_copies_the_argument() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let args = [SHELL, 42, 0x10, MODULE];
+        assert_eq!(invoke(&mut rt, &fs, ISHELL, 0x14, args).unwrap(), 0x101);
+        assert!(rt.launch.is_none());
+        rt.available.insert(42);
+        rt.mem.put(MODULE, 0x00ff_6261).unwrap();
+        assert_eq!(invoke(&mut rt, &fs, ISHELL, 0x14, args).unwrap(), 0);
+        rt.mem.put(MODULE, 0).unwrap();
+        let launch = rt.launch.unwrap();
+        assert_eq!((launch.id, launch.mode), (42, 1));
+        assert_eq!(launch.argument.unwrap(), b"ab\xff\0");
+    }
+
+    #[test]
+    fn null_string_probe_has_one_read_only_non_executable_word() {
+        let mut rt = Runtime::new().unwrap();
+        assert_eq!(rt.mem.word(0).unwrap(), 0);
+        assert!(rt.mem.put(0, 1).is_err());
+        assert!(rt.mem.fetch(0, true).is_err());
+        assert!(rt.mem.byte(4).is_err());
+    }
+
+    #[test]
+    fn zero_delay_rearm_yields_and_replaces_only_the_matching_timer() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        for (delay, arg) in [(1, 1), (5, 2), (0, 1)] {
+            invoke(&mut rt, &fs, ISHELL, 0x2c, [SHELL, delay, MODULE, arg]).unwrap();
+        }
+        assert_eq!(rt.timers, [(1, MODULE, 1), (5, MODULE, 2)]);
+        rt.ticks = 3;
+        invoke(&mut rt, &fs, ISHELL, 0x2c, [SHELL, 0, MODULE, 1]).unwrap();
+        assert_eq!(rt.timers, [(5, MODULE, 2), (101, MODULE, 1)]);
+    }
+
+    #[test]
+    fn offline_dns_resumes_with_an_empty_result_on_the_next_frame() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let mut screen = Screen::new(Resolution::new(1, 1));
+        rt.mem.write(MODULE, 20).unwrap().fill(1);
+        rt.mem.put(EVENT + 16, 0x400000).unwrap();
+        rt.mem.put(EVENT + 20, APPLET).unwrap();
+        rt.mem.put(0x400000, 0xe580_1000).unwrap(); // STR r1, [r0]
+        rt.mem.put(0x400004, 0xe12f_ff1e).unwrap(); // BX LR
+        invoke(&mut rt, &fs, INETMGR, 12, [NET, MODULE, EVENT, EVENT]).unwrap();
+        assert_eq!(rt.mem.read(MODULE, 20).unwrap(), &[0; 20]);
+        assert_eq!(rt.mem.word(APPLET).unwrap(), 0);
+        rt.frame(&fs, &mut screen, &InputState::default(), 2)
+            .unwrap();
+        assert_eq!(rt.mem.word(APPLET).unwrap(), u32::MAX);
+        rt.frame(&fs, &mut screen, &InputState::default(), 0)
+            .unwrap();
+    }
+
+    #[test]
+    fn releasing_a_socket_cancels_the_pending_connection_failure() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let socket = invoke(&mut rt, &fs, INETMGR, 0x14, [NET, 0, 0, 0]).unwrap();
+        assert_ne!(socket, 0);
+        let table = rt.mem.word(socket).unwrap();
+        invoke(&mut rt, &fs, table, 0x1c, [socket, 0, 0, MODULE]).unwrap();
+        let args = [socket, 0, 0, 0];
+        assert_eq!(invoke(&mut rt, &fs, table, 0x18, args).unwrap(), u32::MAX);
+        assert_eq!(invoke(&mut rt, &fs, table, 4, args).unwrap(), 0);
+        let mut screen = Screen::new(Resolution::new(1, 1));
+        rt.frame(&fs, &mut screen, &InputState::default(), 0)
+            .unwrap();
+    }
+
+    #[test]
+    fn transient_file_writes_are_visible_only_in_the_current_runtime() {
+        let mut rt = Runtime::new().unwrap();
+        let mut fs = MemoryVfs::new();
+        fs.write("res/a", vec![42]).unwrap();
+        rt.mem.write(EVENT, 6).unwrap().copy_from_slice(b"RES\\a\0");
+        let h = invoke(&mut rt, &fs, IFILEMGR, 8, [MANAGER, EVENT, 4, 0]).unwrap();
+        assert_ne!(h, 0);
+        rt.mem.put(MODULE, 0x1234).unwrap();
+        assert_eq!(
+            invoke(&mut rt, &fs, IFILE, 0x14, [h, MODULE, 2, 0]).unwrap(),
+            2
+        );
+        invoke(&mut rt, &fs, IFILE, 4, [h, 0, 0, 0]).unwrap();
+        let h = invoke(&mut rt, &fs, IFILEMGR, 8, [MANAGER, EVENT, 1, 0]).unwrap();
+        assert_eq!(
+            invoke(&mut rt, &fs, IFILE, 12, [h, APPLET, 4, 0]).unwrap(),
+            2
+        );
+        assert_eq!(rt.mem.word(APPLET).unwrap(), 0x1234);
+        assert_eq!(fs.bytes("res/a").unwrap(), &[42]);
+        rt.mem.write(EVENT, 5).unwrap().copy_from_slice(b"../x\0");
+        assert_eq!(
+            invoke(&mut rt, &fs, IFILEMGR, 8, [MANAGER, EVENT, 4, 0]).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn formats_argument_lists_and_signed_padding() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let fmt = b"%4d:%03u:%p\0";
+        rt.mem.write(EVENT, fmt.len()).unwrap().copy_from_slice(fmt);
+        rt.mem.put(MODULE, (-2i32) as u32).unwrap();
+        rt.mem.put(MODULE + 4, 3).unwrap();
+        rt.mem.put(MODULE + 8, 0xabc).unwrap();
+        invoke(&mut rt, &fs, HELPER, 0x13c, [APPLET, EVENT, MODULE, 0]).unwrap();
+        assert_eq!(cstring(&rt.mem, APPLET).unwrap(), "  -2:003:00000abc");
+    }
+
+    #[test]
+    fn streaming_digest_writes_the_result_and_releases_the_context() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let before = rt.heap.available();
+        let h = invoke(&mut rt, &fs, EXT, 0x88, [0; 4]).unwrap();
+        rt.mem.write(EVENT, 3).unwrap().copy_from_slice(b"abc");
+        for (p, n) in [(EVENT, 1), (EVENT + 1, 2)] {
+            invoke(&mut rt, &fs, EXT, 0x8c, [h, p, n, 0]).unwrap();
+        }
+        invoke(&mut rt, &fs, EXT, 0x94, [MODULE, h, 0, 0]).unwrap();
+        assert_eq!(rt.mem.read(MODULE, 16).unwrap(), &md5::compute(b"abc").0);
+        assert_eq!(rt.heap.available(), before);
+    }
+
+    #[test]
+    fn unavailable_services_return_guest_errors_and_unknown_slots_still_trap() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        for slot in [0x34, 0xe4] {
+            assert_eq!(invoke(&mut rt, &fs, EXT, slot, [0; 4]).unwrap(), u32::MAX);
+        }
+        assert_eq!(invoke(&mut rt, &fs, ISHELL, 0x84, [0; 4]).unwrap(), 0x14);
+        assert_eq!(invoke(&mut rt, &fs, EXT, 0x12c, [5, 0, 0, 0]).unwrap(), 5);
+        assert!(matches!(
+            invoke(&mut rt, &fs, EXT, 0x38, [0; 4]),
+            Err(JraError::Service { .. })
+        ));
+    }
+
+    #[test]
+    fn mirror_and_quarter_turns_use_the_rotated_destination_size() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let mut screen = Screen::new(Resolution::new(3, 2));
+        rt.mem.map(LCD, 12, true, false).unwrap();
+        rt.mem.put(CLIP + 4, 0x20003).unwrap();
+        graphics::bitmap(&mut rt.mem, MODULE, EVENT, 2, 3).unwrap();
+        for i in 0..6 {
+            rt.mem
+                .write(EVENT + 2 * i, 2)
+                .unwrap()
+                .copy_from_slice(&(i as u16 + 1).to_le_bytes());
+        }
+        for (flags, expected) in [
+            (0x22, [5, 3, 1, 6, 4, 2]),
+            (0x32, [6, 4, 2, 5, 3, 1]),
+            (0xffff_ff82, [2, 4, 6, 1, 3, 5]),
+            (0x12, [2, 1, 0, 4, 3, 0]),
+            (0x52, [5, 6, 0, 3, 4, 0]),
+        ] {
+            rt.mem.write(LCD, 12).unwrap().fill(0);
+            for (i, v) in [3, MODULE, 0, 0, flags].into_iter().enumerate() {
+                rt.mem.put(STACK + 4 * i as u32, v).unwrap();
+            }
+            rt.call(
+                IDISPLAY + GATES + 0x18,
+                &[DISPLAY, 0, 0, 2],
+                &fs,
+                &mut screen,
+                &mut 1,
+            )
+            .unwrap();
+            rt.call(
+                IDISPLAY + GATES + 0x1c,
+                &[DISPLAY],
+                &fs,
+                &mut screen,
+                &mut 1,
+            )
+            .unwrap();
+            assert_eq!(screen.pixels, expected);
+        }
+        rt.mem.put(STACK + 16, 0x102).unwrap();
+        assert!(invoke(&mut rt, &fs, IDISPLAY, 0x18, [DISPLAY, 0, 0, 2]).is_err());
+    }
+
+    #[test]
+    fn compatible_bitmap_keeps_references_and_transparency_separate() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let before = rt.heap.available();
+        invoke(&mut rt, &fs, IBITMAP, 0x34, [BITMAP, MODULE, 2, 3]).unwrap();
+        let obj = rt.mem.word(MODULE).unwrap();
+        assert_eq!(rt.mem.word(obj + 0x14).unwrap(), 0x30002);
+        invoke(&mut rt, &fs, IBITMAP, 8, [obj, 0x01001045, EVENT, 0]).unwrap();
+        assert_eq!(rt.mem.word(EVENT).unwrap(), obj);
+        let args = [obj, 0, 0, 0];
+        assert_eq!(invoke(&mut rt, &fs, IBITMAP, 4, args).unwrap(), 1);
+        invoke(&mut rt, &fs, IBITMAP, 0x38, [obj, 0xff, 0, 0]).unwrap();
+        assert_eq!(invoke(&mut rt, &fs, IBITMAP, 4, args).unwrap(), 0);
+        assert_eq!(rt.heap.available(), before);
+    }
+
+    #[test]
+    fn invalid_images_and_missing_resources_return_to_the_guest() {
+        let mut rt = Runtime::new().unwrap();
+        let mut fs = MemoryVfs::new();
+        fs.write("bad", vec![0; 4]).unwrap();
+        rt.mem.write(EVENT, 4).unwrap().copy_from_slice(b"bad\0");
+        assert_eq!(
+            invoke(&mut rt, &fs, IBITMAP, 0x44, [BITMAP, EVENT, 4, 0]).unwrap(),
+            0x14
+        );
+        for class in [0, 0x1001021] {
+            assert_eq!(
+                invoke(&mut rt, &fs, ISHELL, 0x4c, [SHELL, EVENT, 0, class]).unwrap(),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn text_can_be_aligned_inside_a_clipped_rectangle() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        let mut screen = Screen::new(Resolution::new(32, 32));
+        rt.mem.map(LCD, 2048, true, false).unwrap();
+        rt.mem.put(CLIP + 4, 0x200020).unwrap();
+        rt.mem.put(BITMAP + 0x59, 0xffffff).unwrap();
+        rt.mem.put(MODULE, 0x40004).unwrap();
+        rt.mem.put(MODULE + 4, 0x180018).unwrap();
+        rt.mem.put(EVENT, u32::from(b'A')).unwrap();
+        rt.mem.put(STACK + 8, MODULE).unwrap();
+        rt.mem.put(STACK + 12, 0x440).unwrap();
+        rt.call(
+            IDISPLAY + GATES + 0x10,
+            &[DISPLAY, 0, EVENT, 1],
+            &fs,
+            &mut screen,
+            &mut 1,
+        )
+        .unwrap();
+        rt.call(
+            IDISPLAY + GATES + 0x1c,
+            &[DISPLAY],
+            &fs,
+            &mut screen,
+            &mut 1,
+        )
+        .unwrap();
+        assert!(screen.pixels.iter().any(|&p| p != 0));
+        for (i, &pixel) in screen.pixels.iter().enumerate() {
+            if pixel != 0 {
+                assert!((20..28).contains(&(i % 32)) && (12..28).contains(&(i / 32)));
+            }
+        }
+    }
+
+    #[test]
+    fn app_info_returns_the_current_id_and_valid_guest_strings() {
+        let mut rt = Runtime::new().unwrap();
+        let fs = MemoryVfs::new();
+        rt.set_app_info(42, "example").unwrap();
+        assert_eq!(
+            invoke(&mut rt, &fs, ISHELL, 0xb8, [SHELL, 41, MODULE, 0]).unwrap(),
+            1
+        );
+        assert_eq!(
+            invoke(&mut rt, &fs, ISHELL, 0xb8, [SHELL, 42, MODULE, 0]).unwrap(),
+            0
+        );
+        assert_eq!(rt.mem.word(MODULE + 4).unwrap(), 42);
+        let dir = rt.mem.word(MODULE + 8).unwrap();
+        assert_eq!(cstring(&rt.mem, dir).unwrap(), r"c:\apple\example");
+        assert_eq!(rt.mem.word(MODULE + 0x20).unwrap(), 1);
     }
 }

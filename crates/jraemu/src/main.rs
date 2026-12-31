@@ -18,6 +18,10 @@ struct Args {
     #[arg(value_name = "PATH")]
     path: PathBuf,
 
+    /// Register an installed directory as a StartApplet target (repeatable)
+    #[arg(long, value_name = "DIR")]
+    applet: Vec<PathBuf>,
+
     /// Window scale factor (integer)
     #[arg(long, default_value_t = 1)]
     scale: usize,
@@ -75,6 +79,13 @@ fn load_machine(args: &Args) -> Result<JraMachine> {
             .load_package(&pkg)
             .with_context(|| format!("loading {}", args.path.display()))?;
     }
+    for path in &args.applet {
+        let mut target = JraMachine::new();
+        target
+            .load_directory(path)
+            .with_context(|| format!("loading applet {}", path.display()))?;
+        machine.register_applet(target)?;
+    }
     Ok(machine)
 }
 
@@ -98,11 +109,11 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    machine.boot(5_000_000)?;
+    machine.boot(jraemu_core::DEFAULT_INSTRUCTION_LIMIT)?;
 
     if args.headless {
         for _ in 0..args.frames {
-            machine.run_frame(5_000_000)?;
+            machine.run_frame(jraemu_core::DEFAULT_INSTRUCTION_LIMIT)?;
         }
         if let Some(path) = &args.screenshot {
             anyhow::ensure!(
@@ -238,7 +249,7 @@ fn run_window(args: &Args, machine: &mut JraMachine) -> Result<()> {
         window
             .update_with_buffer(&buffer, w, h)
             .context("failed to update window")?;
-        machine.run_frame(5_000_000)?;
+        machine.run_frame(jraemu_core::DEFAULT_INSTRUCTION_LIMIT)?;
     }
     Ok(())
 }

@@ -96,11 +96,12 @@ Screen / InputState / MemoryVfs state   → 30 Hz frames presented to frontends
 `machine/cpu.rs` executes a user-mode ARMv5 subset in pure Rust. Between
 instructions r15 holds the fetch address. Operand reads include the ARM +8 or
 Thumb +4 pipeline offset. The interpreter implements ARM conditions, data
-processing and NZCV, shifts, multiply and long multiply, single and multiple
-transfers, control flow, CPSR flag access, and the classic 16-bit Thumb groups
+processing and NZCV, shifts, multiply and long multiply, signed halfword
+SMULxy/SMLAxy with sticky Q, single, doubleword and multiple transfers,
+control flow, CPSR flag access, and the classic 16-bit Thumb groups
 including paired BL/BLX. Unsupported encodings and software interrupts return
 separate errors with PC and opcode. Privileged state, exception handling,
-coprocessors, DSP extensions and cycle timing remain outside this subset.
+coprocessors, other DSP extensions and cycle timing remain outside this subset.
 
 The memory bus checks ranges, write permission and instruction alignment.
 Data accesses use consecutive little-endian bytes even at odd addresses. This
@@ -109,6 +110,7 @@ unverified. The following addresses are emulator choices.
 
 | Region | Use |
 |---|---|
+| `0x0..0x4` | Read-only, non-executable NUL word for guest string probes on null arguments |
 | `0x10000..0x30000` | Service tables, objects, launch data and handles |
 | `0x30000..0x40000` | Trapped calls, each addressed by table slot + `0x20000` |
 | `0x10009c` | Relocated entry body, with an eight-byte prefix |
@@ -119,7 +121,8 @@ unverified. The following addresses are emulator choices.
 ### Boot and frames
 
 `boot(limit)` uses one budget across the entry, module factory and startup
-event. Each instruction and each native service gate costs one unit. The
+event. Frontends default to 20 million units for boot and per frame.
+Each instruction and each native service gate costs one unit. The
 common bootstrap opens the encoded EDA through guest file methods, decodes it
 in RAM and transfers control to it. The Rust loader prepares the outer module
 only. See [JRA File Formats](Jra-File-Formats.md) for the ABI. A failed boot
@@ -127,22 +130,33 @@ leaves the machine loaded and discards partial rendering.
 
 A directory or ZIP mount snapshots up to 128 MiB of expanded files below the
 manifest directory. Guest lookups normalize separators and ASCII case. Guest
-writes and network connections are unavailable. The bridge supplies an offline
-network manager, a telephony interface with no implemented methods and
-unavailable device-query results. Unknown classes and methods stop with a
+creation modes 4 and 6 write to a temporary overlay in existing directories
+(up to 16 MiB and 512 files). Reads see these files first. Rebooting discards
+the overlay and leaves the mounted files untouched. Directory changes,
+deletion and persistent saves are unavailable.
+
+The shell exposes the active application ID, name and virtual directory.
+The offline network manager returns an empty DNS result and schedules DNS
+and socket failure callbacks for the next frame. Releasing a socket cancels
+its pending callbacks. No host connection is opened. The video decoder and
+legacy 3DES service report failure to the caller. Telephony and device queries
+remain limited. Unknown classes and methods stop with a
 service error containing PC, LR and argument registers.
 
 `run_frame(limit)` advances virtual time by 1/30 second and invokes due
-one-shot callbacks in deadline order under a fresh shared budget. Keypad
-transitions are delivered through the guest's SXMOBI keyboard events, and
+one-shot callbacks in deadline order under a fresh shared budget. Zero-delay
+timers yield until the next frame. Setting a timer with the same callback and
+argument replaces the previous deadline. Keypad transitions are delivered
+through the guest's SXMOBI keyboard events, and
 `IShell_SendEvent` queues platform events delivered during frame processing.
 Cooperative `IThread` workers are resumed by guest timers. A callback fault
 stops the runtime and requires a fresh boot.
 
 The display bridge decodes PNG resources into guest bitmaps, applies clipping,
-binary transparency and copy blits, and draws rectangles, lines and UCS-2
-text. The `unifont` crate supplies fixed 8×16 and 16×16 glyphs. Only the
-observed text mode and a subset of raster operations are supported.
+binary transparency, mirroring and quarter-turn rotations, and draws
+rectangles, lines and aligned UCS-2 text. Invalid images return a guest
+error so the application can use a fallback. The `unifont` crate supplies
+fixed 8×16 and 16×16 glyphs. Only the observed text mode and a subset of raster operations are supported.
 `IDisplay_Update` publishes the whole surface to `Screen` and increments
 `presentations()`. Frontends convert those RGB565 pixels to XRGB8888.
 
@@ -154,10 +168,19 @@ observed text mode and a subset of raster operations are supported.
   unobserved graphics modes, audio hardware and online services remain outside
   the implemented surface and stop execution with typed errors instead of
   being silently ignored.
-- **Single applet**: `IShell_StartApplet` requests that would switch to another
-  applet are not supported by the single-application runtime.
+- **Applet launch** — `JraMachine::register_applet` registers a loaded target
+  before boot. `IShell_StartApplet` looks up its manifest ID and copies the
+  argument bytes. The target boots at the frame boundary using the remaining
+  instruction budget and its own memory and files. The start event carries
+  the mode, application ID, screen dimensions and a guest pointer to the
+  copied string. The frame count, input and last displayed image carry over.
+  The previous runtime is discarded. Resuming suspended callers and launching
+  an unregistered target are unsupported.
 
 ## Frontends
+
+The standalone and headless tools register installed targets with the
+repeatable `--applet DIR` option. Libretro loads a single package.
 
 - **Standalone** (`crates/jraemu`): the `jraemu` binary. Opens a scaled minifb
   window at 30 fps, maps host keyboard and physical gamepad (RetroPad layout)
@@ -191,8 +214,11 @@ machine rejects save and restore while a native runtime is active.
   instruction semantics, memory, heap, path normalization and save states
 - Synthetic signed modules exercise service gates, timer callbacks, display
   presentation and keypad delivery
-- An ignored corpus smoke test parses manifests/entries across a local
-  application collection and boots `abook` twice for a repeatable CRC32 frame
+- The opt-in smoke tests parse manifests and entries, boot `abook` twice
+  to check its framebuffer CRC32 and run each installation for 200 idle
+  frames. Set `JRA_APP_ROOT` to an application tree to override the default
+  test location. Run the frame check with
+  `cargo test --release -p jraemu-core --test corpus_smoke installed_applications_complete_200_idle_frames -- --ignored`
 - Compatibility verification uses the deterministic headless capture pipeline
   (`scripts/batch-screenshots.ps1`); see
   [Game Compatibility](Game-Compatibility.md) for the criteria

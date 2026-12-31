@@ -11,7 +11,7 @@ pub mod machine;
 pub mod save_state;
 pub mod virtual_keypad;
 
-pub use emulator::{JraMachine, MachineState, FRAME_RATE};
+pub use emulator::{JraMachine, MachineState, DEFAULT_INSTRUCTION_LIMIT, FRAME_RATE};
 pub use error::{JraError, Result};
 pub use format::font::BitmapFontInfo;
 pub use format::{AedlResource, AifManifest, AifValue, JraPackage, PackageEntry, SignatureFile};

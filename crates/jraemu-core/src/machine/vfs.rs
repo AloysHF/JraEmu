@@ -35,6 +35,48 @@ pub struct MemoryVfs {
 }
 
 impl MemoryVfs {
+    pub(super) const SCRATCH_LIMIT: usize = 16 * 1024 * 1024;
+
+    pub(super) fn can_create(&self, path: &str) -> bool {
+        let Ok(path) = normalize(path) else {
+            return false;
+        };
+        path.parent().is_some_and(|dir| {
+            dir.as_os_str().is_empty()
+                || self
+                    .files
+                    .keys()
+                    .any(|file| file.starts_with(dir) && file != dir)
+        })
+    }
+
+    pub(super) fn bytes_or<'a>(&'a self, path: &str, base: &'a Self) -> Result<&'a [u8]> {
+        let key = normalize(path)?;
+        self.files
+            .get(&key)
+            .or_else(|| base.files.get(&key))
+            .map(Vec::as_slice)
+            .ok_or_else(|| JraError::Unsupported(format!("guest file not found: {path}")))
+    }
+
+    pub(super) fn free_space(&self) -> usize {
+        Self::SCRATCH_LIMIT.saturating_sub(self.files.values().map(Vec::len).sum())
+    }
+
+    pub(super) fn write_at(&mut self, path: &str, pos: usize, data: &[u8]) -> Result<bool> {
+        let free = self.free_space();
+        let Some(file) = self.files.get_mut(&normalize(path)?) else {
+            return Ok(false);
+        };
+        let end = pos.saturating_add(data.len());
+        if end > file.len() + free {
+            return Ok(false);
+        }
+        file.resize(file.len().max(end), 0);
+        file[pos..end].copy_from_slice(data);
+        Ok(true)
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

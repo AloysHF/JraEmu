@@ -112,6 +112,7 @@ option and reads it with the libretro pointer device. Use `jra_headless` with
 
 | Option | Description |
 |---|---|
+| `--applet DIR` | Register an installed applet directory before boot (repeatable) |
 | `--scale N` | Integer window scale factor (default 1) |
 | `--screen WxH` | Override the panel resolution (default 240×320) |
 | `--virtual-keypad` | Draw the clickable 19-key phone keypad around the game screen (dock below in portrait, side rails in landscape) |
@@ -120,6 +121,19 @@ option and reads it with the libretro pointer device. Use `jra_headless` with
 | `--frames N` | Frames to run in headless mode (default 60) |
 | `-S, --screenshot PATH` | Write a PNG screenshot in headless mode |
 | `--remap GUEST_KEY:KEY` | Remap a guest key to a host key (repeatable) |
+
+## Launching another applet
+
+Supply a trusted target directory for a launcher that calls `IShell_StartApplet`.
+Both frontends match targets by the application ID in the manifest. They
+reject duplicate IDs and never search the host for unregistered applications.
+
+```bash
+jraemu path/to/apple/umbookdown --applet path/to/apple/umbook
+```
+
+The target replaces the launcher at a frame boundary. The frame counter
+continues across the launch. Returning to the caller is unsupported.
 
 ## Package inspection
 
@@ -142,13 +156,13 @@ jraemu path/to/app.jra --headless --frames 120 --screenshot shot.png
 
 Screenshots require at least one guest display update; a blank startup is an
 error rather than an empty image. The standalone frontend uses a budget of
-5,000,000 steps for boot and another 5,000,000 per frame.
+20,000,000 steps for boot and another 20,000,000 per frame.
 
 For custom budgets and scripted input, use the dedicated harness:
 
 ```bash
 cargo run --release -p jraemu-tools --bin jra_headless -- \
-  path/to/apple/ddz_240320 --frames 120 --instruction-limit 5000000 \
+  path/to/apple/ddz_240320 --frames 120 --instruction-limit 20000000 \
   --press 40:lsk -S ddz.png
 ```
 
@@ -156,8 +170,9 @@ cargo run --release -p jraemu-tools --bin jra_headless -- \
 
 | Option | Description |
 |---|---|
+| `--applet DIR` | Register an installed applet directory before boot (repeatable) |
 | `--frames N` | Number of frames to run (default 60) |
-| `--instruction-limit N` | Shared budget for boot, then a fresh budget per frame (default 5,000,000) |
+| `--instruction-limit N` | Shared budget for boot, then a fresh budget per frame (default 20,000,000) |
 | `-S, --screenshot PATH` | Write a PNG screenshot of the presented frame |
 | `--press FRAME:KEY` | Press a key at `FRAME`, released on the next frame; repeatable |
 
@@ -176,12 +191,22 @@ cargo run --release -p jraemu-tools --bin jra_headless -- \
 
 ## Batch captures
 
-To capture a whole corpus, run `scripts/batch-screenshots.ps1
--GameDirectory <dir>`; it builds `jra_headless` when `-Binary` is omitted.
-Captures go to `tmp/work/batch-screenshots` by default. Set `-OutputDirectory`
-to choose another directory and `-ReportPath` to write a JSON report with the
-capture, input schedule, pixel counts, halt reason and upload timestamp. Use
-`-Press` to supply a default key schedule for titles without a recipe.
+Run `./scripts/batch-screenshots.ps1 -GameDirectory <dir>` to capture a
+directory tree. The script builds `jra_headless` when `-Binary` is omitted.
+Installed captures go to `tmp/work/batch-screenshots` by default, with
+archive captures under `packages/`. Use `-OutputDirectory` to change the root.
+
+The script selects a recipe by installation directory or archive filename.
+For an unrecognized archive name, it also checks for a single `.aif` member
+and tries its filename. Use `-Frames` and `-Press` for inputs without a
+recipe, or add `-NoRecipes` to apply those defaults to every input.
+Both modes register `umbook` for `umbookdown` when the selected tree
+contains both sibling installations. The report records the companion
+directory in `applet`.
+`-ReportPath` writes JSON with the archive SHA-256, schedule, exit code,
+display updates, diagnostic and screenshot path when available. The script
+finishes the batch before returning 1 for any failed capture.
+See [Game Compatibility](Game-Compatibility.md) for examples.
 
 ## Logging
 

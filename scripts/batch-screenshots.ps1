@@ -21,14 +21,19 @@
     contain an .aif manifest.
 
 .PARAMETER OutputDirectory
-    Directory where PNG screenshots are written.
+    Directory for installed application PNGs. Archive captures go in the
+    packages subdirectory so they cannot displace installed captures.
 
 .PARAMETER InstructionLimit
     Shared instruction budget for boot and a fresh budget per frame.
 
 .PARAMETER ReportPath
     Optional JSON report with a row for every application and its capture
-    result.
+    result. Includes SHA-256 for archives.
+
+.PARAMETER NoRecipes
+    Use Frames and Press for all inputs, ignoring the built-in schedules.
+    Installed applet dependencies remain available.
 
 .PARAMETER Press
     Repeatable frame:key schedule applied to packages without their own
@@ -44,8 +49,9 @@ param(
     [string]$GameDirectory,
     [string]$OutputDirectory = "",
     [string[]]$Press = @(),
-    [long]$InstructionLimit = 5000000,
-    [string]$ReportPath = ""
+    [long]$InstructionLimit = 20000000,
+    [string]$ReportPath = "",
+    [switch]$NoRecipes
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,9 +68,9 @@ if (-not (Test-Path -LiteralPath $GameDirectory -PathType Container)) {
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 if (-not $Binary) {
-    $Binary = Join-Path $repoRoot "target\release\jra_headless.exe"
-    if ($env:OS -ne "Windows_NT") {
-        $Binary = Join-Path $repoRoot "target/release/jra_headless"
+    $Binary = Join-Path $repoRoot "target/release/jra_headless"
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        $Binary += ".exe"
     }
 
     Write-Host "Building the latest release harness..." -ForegroundColor Yellow
@@ -90,13 +96,71 @@ if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
 # global -Press schedule. Update this table after verifying a new recipe in
 # docs/Game-Compatibility.md.
 $recipes = @{
-    "abook"       = @{ Frames = 60;  Press = @(); Output = "abook" }
-    "ddz_240320"  = @{ Frames = 120; Press = @("40:lsk"); Output = "ddz_240320" }
-    "zwjs_240320" = @{ Frames = 300; Press = @("40:ok"); Output = "zwjs_240320" }
-    "fish_240320" = @{ Frames = 120; Press = @(); Output = "fish_240320" }
-    "bsfb_240320" = @{ Frames = 240; Press = @(); Output = "bsfb_240320" }
-    "cs_240320"   = @{ Frames = 240; Press = @(); Output = "cs_240320" }
-    "race_240320" = @{ Frames = 900; Press = @("100:rsk"); Output = "race_240320" }
+    "abook"        = @{ Frames = 60;  Press = @() }
+    "umbookdown"   = @{ Frames = 200; Press = @("100:rsk", "130:left", "160:left") }
+    "ddz_240320"   = @{ Frames = 120; Press = @("40:lsk") }
+    "zwjs_240320"  = @{
+        Frames = 630
+        Press = @("40:ok", "200:ok", "405:3", "460:ok", "500:ok", "560:right", "590:ok")
+        Output = "zwjs_plant"
+    }
+    "fish_240320"  = @{ Frames = 120; Press = @() }
+    "bsfb_240320"  = @{ Frames = 240; Press = @("40:lsk"); Output = "bsfb_menu" }
+    "cs_240320"    = @{ Frames = 240; Press = @("40:lsk"); Output = "cs_menu" }
+    "race_240320"  = @{
+        Frames = 1330
+        Press = @("100:rsk", "900:ok", "950:ok", "1000:ok", "1050:ok")
+        Output = "race_track"
+    }
+    "sjb_240320"   = @{ Frames = 300; Press = @("40:lsk", "230:ok") }
+    "jmfx_240320"  = @{ Frames = 200; Press = @("150:down") }
+    "nkxnc_240320" = @{ Frames = 200; Press = @("150:down") }
+    "mryg_240320"  = @{ Frames = 200; Press = @("150:right") }
+    "tlol_240320"  = @{ Frames = 200; Press = @("150:right") }
+}
+
+# Advance past the sound prompt.
+foreach ($title in @(
+    "emc_240320", "fczz_240320", "fy_240320", "hb_240320", "hy_240320",
+    "kxgy_240320", "ltzy_240320", "rzg_240320", "wytq_240320",
+    "xbqs_240320", "xqj_240320", "xyj_240320"
+)) {
+    $recipes[$title] = @{ Frames = 200; Press = @("40:lsk") }
+}
+
+# Some titles finish loading the sound or touch prompt later.
+foreach ($title in @(
+    "god_2400320", "hybird_240320", "kxct_240320", "kxmc_240320",
+    "msbflzc2_240320", "msfind", "msfkkdc_240320", "mshlddz_240320",
+    "msjwt_240320", "msld_240400", "mssgws", "mstom", "msturn176"
+)) {
+    $recipes[$title] = @{ Frames = 320; Press = @("120:lsk") }
+}
+foreach ($title in @("hyxhsxy_240320", "hyxssjx_240320", "msslug")) {
+    $recipes[$title] = @{ Frames = 500; Press = @("260:lsk") }
+}
+
+function Get-CaptureRecipe($Application) {
+    if ($NoRecipes) { return @{} }
+    if ($recipes.ContainsKey($Application.Name)) { return $recipes[$Application.Name] }
+    if ($Application.Kind -ne "package") { return @{} }
+
+    # Renamed archives may still have an unambiguous manifest.
+    $zip = $null
+    try {
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($Application.Path)
+        $entries = @($zip.Entries | Where-Object Name -like "*.aif")
+        if ($entries.Count -eq 1) {
+            $stem = [System.IO.Path]::GetFileNameWithoutExtension($entries[0].Name)
+            if ($recipes.ContainsKey($stem)) { return $recipes[$stem] }
+        }
+    } catch {
+        # Let the harness report invalid packages alongside other failures.
+        Write-Warning "Cannot inspect $($Application.Name): $_"
+    } finally {
+        if ($zip) { $zip.Dispose() }
+    }
+    return @{}
 }
 
 # Collect .jra packages and installed application directories (a directory
@@ -123,19 +187,24 @@ foreach ($manifest in $manifests) {
     if (-not $seenDirectories.Add($directory)) {
         continue
     }
-    # Skip directories already represented by a .jra package of the same name.
-    $baseName = [System.IO.Path]::GetFileNameWithoutExtension($manifest.Name)
-    if (-not $baseName) {
-        $baseName = $manifest.Directory.Name
-    }
+    # Different installations can share the same manifest filename.
     $applications.Add([pscustomobject]@{
-        Name = $baseName
+        Name = $manifest.Directory.Name
         Path = $directory
         Kind = "directory"
     })
 }
 
+if ($packages.Count) {
+    $packageOutput = Join-Path $OutputDirectory "packages"
+    New-Item -ItemType Directory -Force -Path $packageOutput | Out-Null
+}
+
 $applications = @($applications | Sort-Object Name, Path)
+
+# Mount only declared companions found in the selected installation tree.
+# The guest chooses the registered applet by manifest ID.
+$companions = @{ "umbookdown" = "umbook" }
 
 if ($applications.Count -eq 0) {
     Write-Warning "No .jra packages or .aif applications found under $GameDirectory"
@@ -174,7 +243,12 @@ $corpusRoot = (Resolve-Path -LiteralPath $GameDirectory).Path.TrimEnd([char[]]"\
 
 foreach ($application in $applications) {
     $baseName = $application.Name
-    $recipe = if ($recipes.ContainsKey($baseName)) { $recipes[$baseName] } else { @{} }
+    $applet = $null
+    if ($application.Kind -eq "directory" -and $companions.ContainsKey($baseName)) {
+        $sibling = Join-Path (Split-Path -Parent $application.Path) $companions[$baseName]
+        if ($seenDirectories.Contains($sibling)) { $applet = $sibling }
+    }
+    $recipe = Get-CaptureRecipe $application
     $captureFrames = if ($recipe.ContainsKey("Frames")) { $recipe["Frames"] } else { $Frames }
     $capturePress = if ($recipe.ContainsKey("Press")) {
         $recipe["Press"]
@@ -186,14 +260,15 @@ foreach ($application in $applications) {
     $outputName = if ($recipe.ContainsKey("Output")) { $recipe["Output"] } else { $baseName }
     $safeName = Get-SafeBaseName $outputName
     $imageName = "$safeName.png"
-    $outPath = Join-Path $OutputDirectory $imageName
+    $destination = if ($application.Kind -eq "package") { $packageOutput } else { $OutputDirectory }
+    $outPath = Join-Path $destination $imageName
     $duplicate = 2
     while (-not $usedNames.Add($outPath)) {
         $imageName = "$safeName-$duplicate.png"
-        $outPath = Join-Path $OutputDirectory $imageName
+        $outPath = Join-Path $destination $imageName
         $duplicate++
     }
-    Write-Host -NoNewline "  $baseName ($frameLabel) ... "
+    Write-Host -NoNewline "  $($application.Kind) $baseName ($frameLabel) ... "
 
     # The harness overwrites the PNG in place. Record the start time so a
     # stale file cannot be reported as the current result.
@@ -211,6 +286,7 @@ foreach ($application in $applications) {
             "--frames", $captureFrames,
             "--instruction-limit", $InstructionLimit,
             "--screenshot", $outPath)
+        if ($applet) { $captureArgs += @("--applet", $applet) }
         foreach ($pressSpec in $pressList) {
             $captureArgs += @("--press", $pressSpec)
         }
@@ -263,7 +339,11 @@ foreach ($application in $applications) {
     $captureResults.Add([pscustomobject]@{
         name = $baseName
         kind = $application.Kind
+        package_sha256 = if ($ReportPath -and $application.Kind -eq "package") {
+            (Get-FileHash -LiteralPath $application.Path -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
         path = $application.Path
+        applet = $applet
         frames = $captureFrames
         instruction_limit = $InstructionLimit
         presses = @($pressList)
@@ -271,7 +351,7 @@ foreach ($application in $applications) {
         display_updates = $displayUpdates
         status = $status
         detail = $detail
-        screenshot = $outPath
+        screenshot = if ($status -eq "Pass") { $outPath }
     })
 }
 

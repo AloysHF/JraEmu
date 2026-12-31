@@ -46,7 +46,11 @@ impl Runtime {
                 let y = m.read(b, strlen(m, b, 1)? as usize)?;
                 Ok(x.cmp(y) as i32 as u32)
             }
-            (HELPER, 0x20) | (OS, 0x3c) => {
+            (HELPER, 0x9c) => {
+                log::debug!("guest debug format at {a:#x}");
+                Ok(0)
+            }
+            (HELPER, 0x20 | 0x13c) | (OS, 0x3c) => {
                 let fmt = cstring(m, b)?;
                 log::debug!("sprintf {fmt:?}");
                 let mut out = Vec::new();
@@ -62,9 +66,7 @@ impl Runtime {
                         out.push(spec);
                         continue;
                     }
-                    if spec.is_ascii_digit() && spec != b'0' {
-                        return Err(unknown());
-                    }
+                    let zero = spec == b'0';
                     let mut width = 0;
                     while spec.is_ascii_digit() {
                         width = width * 10 + (spec - b'0') as usize;
@@ -73,23 +75,31 @@ impl Runtime {
                         }
                         spec = it.next().ok_or_else(unknown)?;
                     }
-                    let v = match index {
-                        0 => c,
-                        1 => d,
+                    let v = match (slot, index) {
+                        (0x13c, _) => m.word(c.wrapping_add(4 * index))?,
+                        (_, 0) => c,
+                        (_, 1) => d,
                         _ => m.word(call.sp.wrapping_add(4 * (index - 2)))?,
                     };
                     index += 1;
                     if width != 0 && matches!(spec, b's' | b'c') {
                         return Err(unknown());
                     }
+                    let start = out.len();
+                    let pad = if zero { width } else { 0 };
                     match spec {
                         b's' => out.extend(m.read(v, strlen(m, v, 1)? as usize)?),
-                        b'd' | b'i' => out.extend(format!("{:0width$}", v as i32).bytes()),
-                        b'u' => out.extend(format!("{v:0width$}").bytes()),
-                        b'x' => out.extend(format!("{v:0width$x}").bytes()),
-                        b'X' => out.extend(format!("{v:0width$X}").bytes()),
+                        b'd' | b'i' => out.extend(format!("{:0pad$}", v as i32).bytes()),
+                        b'u' => out.extend(format!("{v:0pad$}").bytes()),
+                        b'x' => out.extend(format!("{v:0pad$x}").bytes()),
+                        b'X' => out.extend(format!("{v:0pad$X}").bytes()),
+                        b'p' => out.extend(format!("{v:08x}").bytes()),
                         b'c' => out.push(v as u8),
                         _ => return Err(unknown()),
+                    }
+                    if out.len() - start < width {
+                        let spaces = start + width - out.len();
+                        out.splice(start..start, std::iter::repeat_n(b' ', spaces));
                     }
                     if out.len() > 65536 {
                         return Err(unknown());
@@ -115,9 +125,38 @@ impl Runtime {
             (HELPER, 0xc0) => m.word(APPLET),
             (EXT, 0x00) => Ok(self.heap.available()),
             (EXT, 0x24) => Ok(0x200000), // OEM_ScreenMem_GetLeftSize.
+            (EXT, 0x34) => Ok(u32::MAX), // Video decoder unavailable.
+            (EXT, 0x88) => {
+                let handle = self.heap.alloc(m, 0x68, true)?;
+                if handle != 0 {
+                    self.digests.insert(handle, md5::Context::new());
+                }
+                Ok(handle)
+            }
+            (EXT, 0x8c) => {
+                if a != 0 && b != 0 {
+                    self.digests
+                        .get_mut(&a)
+                        .ok_or_else(unknown)?
+                        .consume(m.read(b, c as usize)?);
+                }
+                Ok(0)
+            }
+            (EXT, 0x94) if b != 0 => {
+                let ctx = self.digests.remove(&b).ok_or_else(unknown)?;
+                if a != 0 {
+                    m.write(a, 16)?.copy_from_slice(&ctx.finalize().0);
+                }
+                self.heap.release(m, b, true)
+            }
+            (EXT, 0xe4) | (OS, 0x584) => {
+                log::warn!("legacy 3DES service unavailable");
+                Ok(u32::MAX)
+            }
             (EXT, 0x10c) | (OS, 0x498) => Ok(86), // APPLE_OS_GetLang: China.
-            (OS, 0x5a0) => Ok(b'C' as u32), // apple_get_root_driver.
-            (EXT, 0x154) => Ok(0),       // Coherent instruction and data memory.
+            (EXT, 0x12c) => Ok(a),                // No idle backlight on the virtual display.
+            (OS, 0x5a0) => Ok(b'C' as u32),       // apple_get_root_driver.
+            (EXT, 0x154) => Ok(0),                // Coherent instruction and data memory.
             (HELPER, 0xac) | (HELPER, 0xb0) => Ok((self.ticks * 1000 / 30) as u32),
             (HELPER, 0xb4) => Ok((self.ticks / 30) as u32),
             (HELPER, 0xb8) => {
