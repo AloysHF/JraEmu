@@ -9,6 +9,7 @@ use jraemu_core::{JraMachine, JraPackage, Resolution};
 
 mod gamepad;
 mod input;
+mod launcher;
 use input::RemapSpec;
 
 #[derive(Parser, Debug)]
@@ -79,6 +80,16 @@ fn load_machine(args: &Args) -> Result<JraMachine> {
 }
 
 fn main() -> Result<()> {
+    // Bare executable (for example a Windows double-click) opens the shared
+    // launcher instead of printing a CLI error into a console that vanishes.
+    // Any argument keeps the existing command-line behaviour unchanged.
+    if std::env::args_os().len() == 1 {
+        return launcher::run();
+    }
+    run_cli()
+}
+
+fn run_cli() -> Result<()> {
     env_logger::init();
     let args = Args::parse();
     let mut machine = load_machine(&args)?;

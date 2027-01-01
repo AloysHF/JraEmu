@@ -103,6 +103,12 @@ Save-state envelopes use the `JRASTAT` magic.
 
 ### Interactive Window (Standalone Mode)
 
+Running `jraemu` without any arguments opens a GUI launcher (pick a `.jra`
+package or an `apple/<app>` directory, or drag them in; preview and copy the
+equivalent command line, and add extra CLI arguments via a picker with
+completions and live validation). Passing any argument keeps the command-line
+behaviour below unchanged.
+
 ```bash
 cargo run --release -p jraemu -- path/to/app.jra
 cargo run --release -p jraemu -- path/to/apple/abook --scale 2 --screen 240x320

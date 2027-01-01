@@ -14,6 +14,41 @@ cargo build --release -p jraemu --bin jraemu
 The frontend needs a Rust stable toolchain plus the desktop libraries required
 by `minifb` (X11/ALSA development packages on Linux).
 
+## GUI launcher
+
+Starting `jraemu` with **no arguments** opens a launcher window instead of
+printing a CLI error. It lets you pick a `.jra` package or an unpacked
+`apple/<app>` directory and spawns the same executable with explicit CLI
+arguments. Dropping a file sets the application; dropping a folder sets an
+unpacked application directory.
+
+The launcher shows the equivalent command line (`jraemu.exe …`) live as you
+edit the form, with a copy button for pasting into a terminal. An optional
+extra-arguments field appends additional CLI flags (for example `--scale 2`)
+to both the preview and the launched process. The `添加参数` list is generated
+from the real `jraemu` CLI definition, so every available option is listed
+with its Chinese description, value placeholder and default; clicking an entry
+inserts it. Typing `--` shows matching completions, and the field checks the
+input live: unknown options, missing values, duplicates and stray positional
+arguments are reported and block launching until fixed.
+
+JraEmu needs no firmware or system directory, so the launcher only asks for the
+application package or directory.
+
+Passing **any** argument — including `--help`, `--version`, a game path, or a
+headless flag — bypasses the launcher and keeps the command-line behaviour
+described below. The launcher remembers recent applications in the platform
+config directory (`%APPDATA%\jraemu` on Windows,
+`~/Library/Application Support/jraemu` on macOS, `$XDG_CONFIG_HOME/jraemu` or
+`~/.config/jraemu` on Linux). Child output goes to
+`%TEMP%\jraemu-last-launch.log` and its tail is shown if the emulator exits
+with an error. When started by double-click on Windows, the short-lived
+console window is hidden; a terminal you opened yourself stays open.
+
+The launcher UI lives in the shared
+[`emu-shell`](https://github.com/AloysHF/emu-shell) crate so future emulator
+projects can reuse the same shell instead of copying the window code.
+
 ## Interactive window
 
 ```bash
